@@ -80,6 +80,7 @@ npx expo export --platform web                                # веб-сбор�
 - [Полный список для запуска: сервисы, ключи, порядок](docs/LAUNCH_CHECKLIST.md)
 - [Первые шаги: сервер, стенд, Expo](docs/FIRST_STEPS.md)
 - [То же — только с iPhone](docs/IPHONE_SETUP.md)
+- [**Тестовый доступ до запуска: iPhone (Expo Go) + ноутбук, замечания**](docs/TEST_ACCESS.md)
 - [Бесплатный просмотр: GitHub Codespaces + Expo Go](docs/FREE_DEMO.md)
 - [Тестирование на iPhone и Android](docs/DEVICE_TESTING.md)
 - [Техническое задание с утверждёнными дополнениями](docs/TZ.md)
