@@ -1,5 +1,6 @@
+import { router } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
-import { Icon } from '@kovsh/mobile';
+import { Icon, NotificationsBell } from '@kovsh/mobile';
 import { useTheme } from '@kovsh/mobile';
 
 export default function TabsLayout() {
@@ -9,6 +10,7 @@ export default function TabsLayout() {
       screenOptions={{
         headerStyle: { backgroundColor: t.surface },
         headerTintColor: t.text,
+        headerRight: () => <NotificationsBell onPress={() => router.push('/notifications')} />,
         headerTitleStyle: { fontWeight: '700' },
         tabBarStyle: { backgroundColor: t.surface, borderTopColor: t.border },
         tabBarActiveTintColor: t.text,

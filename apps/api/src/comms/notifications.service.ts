@@ -78,7 +78,8 @@ export class NotificationsService implements OnApplicationBootstrap, OnApplicati
     const res = await this.db.execute(sql`
       SELECT id, type, title, body, order_id, payload, read_at, created_at FROM notifications WHERE user_id = ${userId} ORDER BY id DESC LIMIT ${limit}`);
     const unread = await this.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM notifications WHERE user_id = ${userId} AND read_at IS NULL`);
-    return { items: res.rows, unread: unread.rows[0]?.n ?? 0 };
+    const iso = (v: unknown) => (v ? new Date(String(v)).toISOString() : null);
+    return { items: res.rows.map((r) => ({ ...r, created_at: iso(r['created_at']), read_at: iso(r['read_at']) })), unread: unread.rows[0]?.n ?? 0 };
   }
 
   async markRead(userId: string, ids: number[] | undefined, all: boolean | undefined): Promise<void> {

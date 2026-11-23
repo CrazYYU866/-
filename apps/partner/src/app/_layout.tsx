@@ -1,5 +1,5 @@
 import '../lib/gps';
-import { ApiError, configureApi, Loading, SessionProvider, usePushNavigation, usePushRegistration, useSession, useTheme } from '@kovsh/mobile';
+import { ApiError, configureApi, Loading, SessionProvider, usePushNavigation, usePushRegistration, useSession, useUserRealtime, useTheme } from '@kovsh/mobile';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -16,6 +16,7 @@ function RootStack() {
   const org = useOrg();
   const t = useTheme();
   usePushRegistration(session?.user.id);
+  useUserRealtime();
   const role = can(org.current);
   // Нажатие на уведомление: предложение — к списку предложений; события смены — машинисту; остальное — карточка заказа.
   usePushNavigation(useCallback((d: { type?: string; orderId?: string }) => {
@@ -51,6 +52,7 @@ function RootStack() {
         <Stack.Screen name="unit/schedule" options={{ title: 'Расписание' }} />
         <Stack.Screen name="unit/edit" options={{ title: 'Изменить технику' }} />
         <Stack.Screen name="chat/[id]" options={{ title: 'Переписка' }} />
+        <Stack.Screen name="notifications" options={{ title: 'Уведомления' }} />
         <Stack.Screen name="agent/new" options={{ title: 'Заявка за заказчика' }} />
         <Stack.Screen name="company/documents" options={{ title: 'Документы компании' }} />
         <Stack.Screen name="company/members" options={{ title: 'Сотрудники' }} />

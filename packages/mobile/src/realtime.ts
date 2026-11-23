@@ -43,3 +43,15 @@ export function useOrderRealtime(orderId: string | undefined) {
     };
   }, [orderId, qc]);
 }
+
+/** Личные события пользователя (комната user:<id>): новые уведомления обновляют список и счётчик сразу. */
+export function useUserRealtime() {
+  const qc = useQueryClient();
+  useEffect(() => {
+    const s = getSocket();
+    if (!s) return;
+    const onNote = () => qc.invalidateQueries({ queryKey: ['notifications'] });
+    s.on('notification', onNote);
+    return () => { s.off('notification', onNote); };
+  }, [qc]);
+}

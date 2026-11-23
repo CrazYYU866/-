@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { ApiError, configureApi, Loading, SessionProvider, usePushNavigation, usePushRegistration, useSession, useTheme } from '@kovsh/mobile';
+import { ApiError, configureApi, Loading, SessionProvider, usePushNavigation, usePushRegistration, useSession, useUserRealtime, useTheme } from '@kovsh/mobile';
 import { useCallback, useState } from 'react';
 
 configureApi('client');
@@ -11,6 +11,7 @@ function RootStack() {
   const { session, ready } = useSession();
   const t = useTheme();
   usePushRegistration(session?.user.id);
+  useUserRealtime();
   usePushNavigation(useCallback((d: { orderId?: string }) => {
     if (d.orderId) router.push({ pathname: '/order/[id]', params: { id: d.orderId } });
   }, []));
@@ -36,6 +37,7 @@ function RootStack() {
         <Stack.Screen name="order/[id]/index" options={{ title: 'Заказ' }} />
         <Stack.Screen name="order/[id]/chat" options={{ title: 'Переписка' }} />
         <Stack.Screen name="organizations" options={{ title: 'Организации' }} />
+        <Stack.Screen name="notifications" options={{ title: 'Уведомления' }} />
       </Stack.Protected>
     </Stack>
   );
