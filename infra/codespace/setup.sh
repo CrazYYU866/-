@@ -11,6 +11,4 @@ pnpm --filter @kovsh/api build
 pnpm --filter @kovsh/admin build
 echo "▶ Сборка веб-версии приложения заказчика"
 (cd apps/client && CI=1 npx expo export --platform web --output-dir dist)
-echo "▶ Туннель для Expo Go"
-npm install -g @expo/ngrok@^4.1.0 >/dev/null 2>&1 || sudo npm install -g @expo/ngrok@^4.1.0
 echo "✔ Подготовка завершена"

@@ -6,7 +6,7 @@
     "ghcr.io/devcontainers/features/github-cli:1": {}
   },
   "hostRequirements": { "cpus": 2, "memory": "8gb" },
-  "forwardPorts": [3000, 5173, 8090],
+  "forwardPorts": [3000, 5173, 8090, 8081, 8082],
   "portsAttributes": {
     "3000": { "label": "API", "onAutoForward": "silent" },
     "5173": { "label": "Админка", "onAutoForward": "notify" },
