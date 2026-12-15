@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
-import { Action, DateTime, Money, OrderStatus, Status, Table } from '../components/ui';
+import { Action, DateTime, Money, OrderStatus, Status, Table, ErrorBox, SkeletonRows, Empty } from '../components/ui';
 
 interface OrderRow { id: string; number: number; status: string; category: string; siteAddress: string; customerPhone: string; partnerName: string | null; agentName: string | null; totalKopecks: number; firstStartAt: string; createdAt: string }
 
@@ -61,7 +61,7 @@ export function OrderPage({ role }: { role: string }) {
   const { id } = useParams();
   const q = useQuery({ queryKey: ['order', id], queryFn: () => api<Detail>(`/admin/orders/${id}`) });
   const [tab, setTab] = useState<'history' | 'offers' | 'chat' | 'gps' | 'ledger'>('history');
-  if (!q.data) return <div className="empty">Загрузка…</div>;
+  if (!q.data) return q.error ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : <SkeletonRows />;
   const o = q.data;
   return (
     <>
@@ -145,13 +145,13 @@ function OrderChat({ id }: { id: string }) {
   const q = useQuery({ queryKey: ['order-chat', id], queryFn: () => api<{ channel: string; sender_role: string; sender_name: string | null; body: string; created_at: string }[]>(`/admin/orders/${id}/chat`) });
   return <>
     <p className="muted">Просмотр переписки записывается в журнал действий (В-27).</p>
-    {q.data?.length ? q.data.map((m, i) => <div key={i} className="chat-msg"><b>{m.sender_name ?? m.sender_role}</b> <span className="muted">· {m.channel === 'internal' ? 'внутренний' : 'заказ'} · <DateTime v={m.created_at} /></span><div>{m.body}</div></div>) : <div className="empty">Сообщений нет</div>}
+    {q.data?.length ? q.data.map((m, i) => <div key={i} className="chat-msg"><b>{m.sender_name ?? m.sender_role}</b> <span className="muted">· {m.channel === 'internal' ? 'внутренний' : 'заказ'} · <DateTime v={m.created_at} /></span><div>{m.body}</div></div>) : <Empty text="Сообщений нет" />}
   </>;
 }
 
 function OrderGps({ id }: { id: string }) {
   const q = useQuery({ queryKey: ['order-gps', id], queryFn: () => api<{ current: { mode: string }; track: { lat: number; lng: number; phase: string; recorded_at: string; accuracy_m: number | null }[] }>(`/admin/orders/${id}/tracking`) });
-  if (!q.data) return <div className="empty">Загрузка…</div>;
+  if (!q.data) return q.error ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : <SkeletonRows />;
   return <>
     <p>Режим для заказчика: <b>{q.data.current.mode}</b>. Точек трека: {q.data.track.length} (хранятся 48 часов после завершения).</p>
     <Table rows={q.data.track.slice(-50)} empty="Координат нет" cols={[

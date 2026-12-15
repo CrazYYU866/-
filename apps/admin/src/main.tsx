@@ -11,35 +11,39 @@ import { OrderPage, OrdersPage } from './pages/Orders';
 import { CancellationsPage, FinancePage } from './pages/Finance';
 import { CatalogPage, RegionsPage, TariffsPage } from './pages/Catalog';
 import { AdminsPage, AuditPage, BroadcastPage, DevSmsPage, PromoPage, RatingComplaintsPage, SettingsPage, UsersPage } from './pages/System';
+import {
+  BadgePercent, Boxes, Building2, ClipboardList, FileCheck, House, LogOut, Map, Megaphone, MessageSquare, ScrollText, Settings, Shield, Star, Tags, Truck, Undo2, Users, Wallet, type LucideIcon,
+} from 'lucide-react';
+import './fonts';
 import './styles.css';
 
 type Role = Session['admin']['role'];
-const NAV: { group: string; items: { to: string; label: string; roles?: Role[]; count?: string }[] }[] = [
+const NAV: { group: string; items: { to: string; label: string; icon: LucideIcon; roles?: Role[]; count?: string }[] }[] = [
   { group: 'Работа', items: [
-    { to: '/', label: 'Сводка' },
-    { to: '/orders', label: 'Заказы' },
-    { to: '/cancellations', label: 'Отмены и возвраты', roles: ['superadmin', 'support', 'finance'], count: 'cancellations_pending' },
+    { to: '/', icon: House, label: 'Сводка' },
+    { to: '/orders', icon: ClipboardList, label: 'Заказы' },
+    { to: '/cancellations', icon: Undo2, label: 'Отмены и возвраты', roles: ['superadmin', 'support', 'finance'], count: 'cancellations_pending' },
   ] },
   { group: 'Проверка', items: [
-    { to: '/organizations', label: 'Компании', count: 'orgs_pending' },
-    { to: '/documents', label: 'Документы', roles: ['superadmin', 'moderator'], count: 'documents_pending' },
-    { to: '/equipment', label: 'Техника', count: 'equipment_pending' },
-    { to: '/ratings', label: 'Жалобы на оценки', roles: ['superadmin', 'support', 'moderator'], count: 'rating_complaints_open' },
+    { to: '/organizations', icon: Building2, label: 'Компании', count: 'orgs_pending' },
+    { to: '/documents', icon: FileCheck, label: 'Документы', roles: ['superadmin', 'moderator'], count: 'documents_pending' },
+    { to: '/equipment', icon: Truck, label: 'Техника', count: 'equipment_pending' },
+    { to: '/ratings', icon: Star, label: 'Жалобы на оценки', roles: ['superadmin', 'support', 'moderator'], count: 'rating_complaints_open' },
   ] },
-  { group: 'Деньги', items: [{ to: '/finance', label: 'Финансы', roles: ['superadmin', 'finance', 'support'] }] },
+  { group: 'Деньги', items: [{ to: '/finance', icon: Wallet, label: 'Финансы', roles: ['superadmin', 'finance', 'support'] }] },
   { group: 'Справочники', items: [
-    { to: '/catalog', label: 'Каталог техники' },
-    { to: '/tariffs', label: 'Тарифы' },
-    { to: '/regions', label: 'Регионы' },
-    { to: '/promo', label: 'Промокоды' },
+    { to: '/catalog', icon: Boxes, label: 'Каталог техники' },
+    { to: '/tariffs', icon: Tags, label: 'Тарифы' },
+    { to: '/regions', icon: Map, label: 'Регионы' },
+    { to: '/promo', icon: BadgePercent, label: 'Промокоды' },
   ] },
   { group: 'Система', items: [
-    { to: '/users', label: 'Пользователи', roles: ['superadmin', 'support'] },
-    { to: '/broadcast', label: 'Рассылка', roles: ['superadmin', 'support'] },
-    { to: '/settings', label: 'Настройки', roles: ['superadmin', 'finance'] },
-    { to: '/admins', label: 'Администраторы', roles: ['superadmin'] },
-    { to: '/audit', label: 'Журнал действий', roles: ['superadmin'] },
-    { to: '/dev-sms', label: 'Тестовые SMS', roles: ['superadmin'] },
+    { to: '/users', icon: Users, label: 'Пользователи', roles: ['superadmin', 'support'] },
+    { to: '/broadcast', icon: Megaphone, label: 'Рассылка', roles: ['superadmin', 'support'] },
+    { to: '/settings', icon: Settings, label: 'Настройки', roles: ['superadmin', 'finance'] },
+    { to: '/admins', icon: Shield, label: 'Администраторы', roles: ['superadmin'] },
+    { to: '/audit', icon: ScrollText, label: 'Журнал действий', roles: ['superadmin'] },
+    { to: '/dev-sms', icon: MessageSquare, label: 'Тестовые SMS', roles: ['superadmin'] },
   ] },
 ];
 
@@ -60,7 +64,8 @@ function Shell({ session, children }: { session: Session; children: ReactNode })
                 <div className="nav-group">{g.group}</div>
                 {items.map((i) => (
                   <NavLink key={i.to} to={i.to} end={i.to === '/'}>
-                    <span>{i.label}</span>
+                    <i.icon size={16} strokeWidth={2} aria-hidden />
+                    <span className="label">{i.label}</span>
                     {i.count && counts.data?.[i.count] ? <span className="count">{counts.data[i.count]}</span> : null}
                   </NavLink>
                 ))}
@@ -73,7 +78,7 @@ function Shell({ session, children }: { session: Session; children: ReactNode })
         <div className="topbar">
           <span>{ROLE_LABEL[session.admin.role]}</span>
           <span className="row">{session.admin.fullName}
-            <button className="ghost" onClick={() => { void api('/admin/auth/logout', { method: 'POST' }).catch(() => undefined); saveSession(null); }}>Выйти</button>
+            <button className="ghost" onClick={() => { void api('/admin/auth/logout', { method: 'POST' }).catch(() => undefined); saveSession(null); }}><LogOut size={15} aria-hidden />Выйти</button>
           </span>
         </div>
         {children}

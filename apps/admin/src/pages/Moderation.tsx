@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
-import { Action, Badge, DateTime, FileLink, Status, Table } from '../components/ui';
+import { Action, Badge, DateTime, FileLink, Status, Table, ErrorBox, SkeletonRows } from '../components/ui';
 
 interface Doc { id: string; ownerType: string; ownerId: string; fileId: string; status: string; typeTitle: string; createdAt: string }
 const OWNER: Record<string, string> = { organization: 'Компания', equipment: 'Техника', operator: 'Машинист' };
@@ -64,7 +64,7 @@ export function EquipmentCardPage() {
   const { id } = useParams();
   const q = useQuery({ queryKey: ['unit', id], queryFn: () => api<{ unit: Unit; documentFiles: Doc[] & { typeCode?: string }[] }>(`/admin/equipment/${id}`) });
   const inv = [['unit', id ?? ''], ['equipment'], ['dashboard']];
-  if (!q.data) return <div className="empty">Загрузка…</div>;
+  if (!q.data) return q.error ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : <SkeletonRows />;
   const { unit: u, documentFiles } = q.data;
   return (
     <>

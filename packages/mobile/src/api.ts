@@ -39,6 +39,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Таймаут запроса к API: дольше 20 с без ответа — считаем, что связи нет (действия машиниста при этом сохраняются в очереди). */
+const REQUEST_TIMEOUT_MS = 20_000;
+
 let session: Session | null = null;
 let refreshing: Promise<boolean> | null = null;
 const listeners = new Set<(s: Session | null) => void>();
@@ -67,14 +70,18 @@ export const auth = {
 export async function refresh(): Promise<boolean> {
   if (!session) return false;
   refreshing ??= (async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
     try {
       const res = await fetch(`${BASE}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken: session!.refreshToken }),
+        signal: ctrl.signal,
       });
       if (!res.ok) {
-        await auth.set(null);
+        // Выход — только если сервер отверг токен. Сбой сервера (5xx) или лимит (429) — не повод разлогинивать.
+        if (res.status === 400 || res.status === 401 || res.status === 403) await auth.set(null);
         return false;
       }
       const body = (await res.json()) as Session;
@@ -83,6 +90,7 @@ export async function refresh(): Promise<boolean> {
     } catch {
       return false;
     } finally {
+      clearTimeout(timer);
       refreshing = null;
     }
   })();
@@ -96,10 +104,15 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
   const org = init.orgOverride ?? orgId;
   if (org && !init.noOrg) headers['X-Org-Id'] = org;
   let res: Response;
+  // Запрос, повисший при пропаже связи, обрывается по таймауту — экран не «зависает» в ожидании.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
   try {
-    res = await fetch(`${BASE}${path}`, { method: init.method ?? (init.body !== undefined ? 'POST' : 'GET'), headers, body: init.body !== undefined ? JSON.stringify(init.body) : undefined });
+    res = await fetch(`${BASE}${path}`, { method: init.method ?? (init.body !== undefined ? 'POST' : 'GET'), headers, body: init.body !== undefined ? JSON.stringify(init.body) : undefined, signal: ctrl.signal });
   } catch {
     throw new ApiError(0, 'NETWORK', 'Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.');
+  } finally {
+    clearTimeout(timer);
   }
   if (res.status === 401 && init.retry !== false && session && (await refresh())) return api<T>(path, { ...init, retry: false });
   if (res.status === 204) return undefined as T;

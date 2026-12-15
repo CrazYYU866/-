@@ -15,7 +15,7 @@ export default function Orders() {
   return (
     <ScrollView style={{ backgroundColor: t.bg }} contentContainerStyle={{ padding: space.lg, gap: space.md, width: '100%', maxWidth: 640, alignSelf: 'center' }}
       refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} />}>
-      {q.isLoading ? <Loading /> : null}
+      {q.isLoading ? <Loading variant="inline" /> : null}
       {q.error ? <ErrorView error={q.error} onRetry={() => q.refetch()} /> : null}
       {q.data && !q.data.length ? <T muted center>Принятые заказы появятся здесь.</T> : null}
       {q.data?.map((o) => {

@@ -1,4 +1,4 @@
-import { Icon, NotificationsBell, useTheme } from '@kovsh/mobile';
+import { Icon, navTheme, NotificationsBell, useTheme, type IconName } from '@kovsh/mobile';
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
@@ -15,13 +15,9 @@ export default function TabsLayout() {
     queryKey: ['offers', current?.orgId], enabled: c.dispatch && verified, refetchInterval: 5_000,
     queryFn: () => api<unknown[]>('/partner/offers'),
   });
-  const icon = (name: string) => ({ color }: { color: unknown }) => <Icon name={name} color={String(color)} />;
+  const icon = (name: IconName) => ({ color }: { color: unknown }) => <Icon name={name} color={String(color)} />;
   return (
-    <Tabs screenOptions={{
-      headerStyle: { backgroundColor: t.surface }, headerTintColor: t.text, headerRight: () => <NotificationsBell onPress={() => router.push('/notifications')} />, headerTitleStyle: { fontWeight: '700' },
-      tabBarStyle: { backgroundColor: t.surface, borderTopColor: t.border }, tabBarActiveTintColor: t.text, tabBarInactiveTintColor: t.textMuted,
-      tabBarLabelStyle: { fontWeight: '600' }, sceneStyle: { backgroundColor: t.bg },
-    }}>
+    <Tabs screenOptions={{ ...navTheme(t), headerRight: () => <NotificationsBell onPress={() => router.push('/notifications')} /> }}>
       <Tabs.Screen name="index" options={{ href: null }} />
       <Tabs.Screen name="offers" options={{ title: 'Новые заказы', tabBarLabel: 'Предложения', href: c.dispatch ? undefined : null, tabBarIcon: icon('bell'), tabBarBadge: offers.data?.length ? offers.data.length : undefined, tabBarBadgeStyle: { backgroundColor: t.accent, color: t.accentText } }} />
       <Tabs.Screen name="orders" options={{ title: 'Заказы компании', tabBarLabel: 'Заказы', href: c.dispatch ? undefined : null, tabBarIcon: icon('list') }} />

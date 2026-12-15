@@ -1,11 +1,10 @@
 import '../lib/gps';
-import { ApiError, configureApi, Loading, SessionProvider, usePushNavigation, usePushRegistration, useSession, useUserRealtime, useTheme } from '@kovsh/mobile';
+import { ApiError, AppRoot, configureApi, Loading, navTheme, SessionProvider, usePushNavigation, usePushRegistration, useSession, useUserRealtime, useTheme } from '@kovsh/mobile';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { can, OrgProvider, useOrg } from '../lib/org';
 import { flushQueue } from '../lib/queue';
 
@@ -33,10 +32,10 @@ function RootStack() {
     const id = setInterval(() => flushQueue().catch(() => undefined), 30_000);
     return () => { sub.remove(); clearInterval(id); };
   }, [session]);
-  if (!ready || !org.ready) return <Loading />;
+  if (!ready || !org.ready) return <Loading variant="blank" />;
   const hasOrg = Boolean(org.current);
   return (
-    <Stack screenOptions={{ headerStyle: { backgroundColor: t.surface }, headerTintColor: t.text, headerTitleStyle: { fontWeight: '600' }, contentStyle: { backgroundColor: t.bg }, headerBackButtonDisplayMode: 'minimal' }}>
+    <Stack screenOptions={stackOptions(t)}>
       <Stack.Protected guard={!session}>
         <Stack.Screen name="login" options={{ headerShown: false }} />
       </Stack.Protected>
@@ -64,12 +63,17 @@ function RootStack() {
   );
 }
 
+function stackOptions(t: ReturnType<typeof useTheme>) {
+  const n = navTheme(t);
+  return { headerStyle: n.headerStyle, headerShadowVisible: n.headerShadowVisible, headerTintColor: n.headerTintColor, headerTitleStyle: n.headerTitleStyle, contentStyle: n.contentStyle, headerBackButtonDisplayMode: n.headerBackButtonDisplayMode };
+}
+
 export default function RootLayout() {
   const [client] = useState(() => new QueryClient({
     defaultOptions: { queries: { retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500), staleTime: 10_000 } },
   }));
   return (
-    <SafeAreaProvider>
+    <AppRoot>
       <QueryClientProvider client={client}>
         <SessionProvider>
           <OrgProvider>
@@ -78,6 +82,6 @@ export default function RootLayout() {
           </OrgProvider>
         </SessionProvider>
       </QueryClientProvider>
-    </SafeAreaProvider>
+    </AppRoot>
   );
 }

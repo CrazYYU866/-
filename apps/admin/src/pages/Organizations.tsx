@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
-import { Action, DateTime, FileLink, Status, Table } from '../components/ui';
+import { Action, DateTime, FileLink, Status, Table, ErrorBox, SkeletonRows } from '../components/ui';
 
 interface Org { id: string; name: string; inn: string; ogrn: string; kind: string; legalForm: string; status: string; createdAt: string; submittedAt: string | null }
 const TABS: [string, string][] = [['pending_review', 'На проверке'], ['verified', 'Подтверждены'], ['rejected', 'Отклонены'], ['blocked', 'Заблокированы'], ['draft', 'Черновики'], ['', 'Все']];
@@ -45,7 +45,7 @@ export function OrganizationPage() {
   const { id } = useParams();
   const q = useQuery({ queryKey: ['org', id], queryFn: () => api<Card>(`/admin/organizations/${id}`) });
   const inv = [['org', id ?? ''], ['orgs'], ['dashboard']];
-  if (!q.data) return <div className="empty">Загрузка…</div>;
+  if (!q.data) return q.error ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : <SkeletonRows />;
   const { organization: o, members, documents, documentFiles, history } = q.data;
   return (
     <>

@@ -14,7 +14,7 @@ export default function Fleet() {
   const online = units.filter((u) => u.isOnline).length;
   return (
     <ScrollView style={{ backgroundColor: t.bg }} contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} />}>
-      {q.isLoading ? <Loading /> : null}
+      {q.isLoading ? <Loading variant="inline" /> : null}
       {q.error ? <ErrorView error={q.error} onRetry={() => q.refetch()} /> : null}
       {q.data ? <T muted>На линии {online} из {units.length}. Заказы предлагаются только технике на линии.</T> : null}
       {units.map((u) => <UnitRow key={u.id} unit={u} />)}

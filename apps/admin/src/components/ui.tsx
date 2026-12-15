@@ -1,6 +1,7 @@
 import { formatRub, ORDER_STATUS_UI } from '@kovsh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
+import { CircleAlert, Inbox, RefreshCw } from 'lucide-react';
 import { api, ApiError } from '../api';
 
 export const Money = ({ k }: { k: number | string | null | undefined }) => <span style={{ whiteSpace: 'nowrap' }}>{formatRub(k === null || k === undefined ? null : Number(k))}</span>;
@@ -28,9 +29,30 @@ export const Status = ({ s }: { s: string }) => {
   return <Badge tone={tone}>{label}</Badge>;
 };
 
-export function ErrorBox({ error }: { error: unknown }) {
+export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   if (!error) return null;
-  return <div className="error">{error instanceof ApiError || error instanceof Error ? error.message : 'Ошибка'}</div>;
+  return (
+    <div className="error" role="alert">
+      <CircleAlert size={16} aria-hidden />
+      <span style={{ flex: 1 }}>{error instanceof ApiError || error instanceof Error ? error.message : 'Ошибка'}</span>
+      {onRetry ? <button className="ghost" onClick={onRetry}><RefreshCw size={14} aria-hidden />Повторить</button> : null}
+    </div>
+  );
+}
+
+/** Заглушка загрузки в форме таблицы — страница не «прыгает», когда приходят данные. */
+export function SkeletonRows({ rows = 5, cols = 4 }: { rows?: number; cols?: number }) {
+  return (
+    <table aria-busy="true" aria-label="Загрузка">
+      <tbody>{Array.from({ length: rows }, (_, i) => (
+        <tr key={i}>{Array.from({ length: cols }, (_, j) => <td key={j}><span className="sk" style={{ width: `${45 + ((i * 7 + j * 13) % 45)}%` }} /></td>)}</tr>
+      ))}</tbody>
+    </table>
+  );
+}
+
+export function Empty({ text }: { text: string }) {
+  return <div className="empty"><span className="empty-icon"><Inbox size={20} aria-hidden /></span>{text}</div>;
 }
 
 /** Кнопка действия: запрос к API, ошибка рядом, обновление указанных данных. */
@@ -80,8 +102,8 @@ export function FileLink({ fileId, label }: { fileId: string; label?: string }) 
 }
 
 export function Table<T>({ rows, cols, onRow, empty }: { rows: T[] | undefined; cols: { h: string; c: (r: T) => ReactNode }[]; onRow?: (r: T) => void; empty?: string }) {
-  if (!rows) return <div className="empty">Загрузка…</div>;
-  if (rows.length === 0) return <div className="empty">{empty ?? 'Пусто'}</div>;
+  if (!rows) return <SkeletonRows cols={Math.min(cols.length, 6)} />;
+  if (rows.length === 0) return <Empty text={empty ?? 'Пусто'} />;
   return (
     <table>
       <thead><tr>{cols.map((c) => <th key={c.h}>{c.h}</th>)}</tr></thead>

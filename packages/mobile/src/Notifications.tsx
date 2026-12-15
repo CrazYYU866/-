@@ -45,7 +45,7 @@ export function NotificationsScreen({ onOpen }: { onOpen: (n: NotificationItem) 
   });
   return (
     <ScrollView style={{ backgroundColor: t.bg }} contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} />}>
-      {q.isLoading ? <Loading /> : null}
+      {q.isLoading ? <Loading variant="inline" /> : null}
       {q.error ? <ErrorView error={q.error} onRetry={() => q.refetch()} /> : null}
       {q.data?.unread ? <Button kind="ghost" small title="Отметить все прочитанными" loading={read.isPending} onPress={() => read.mutate({ all: true })} /> : null}
       {q.data && !q.data.items.length ? <T muted center>Уведомлений пока нет. Здесь появятся новости по заказам.</T> : null}
@@ -68,5 +68,5 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   dot: { width: 10, height: 10, borderRadius: 5 },
   badge: { position: 'absolute', top: -4, right: 4, minWidth: 18, height: 18, borderRadius: radius.pill, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
-  badgeText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  badgeText: { color: '#fff', fontSize: 11, fontFamily: 'Onest_700Bold' },
 });

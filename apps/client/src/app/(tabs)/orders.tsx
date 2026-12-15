@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { RefreshControl, ScrollView, View } from 'react-native';
-import { Button, Card, ErrorView, Loading, Pill, T } from '@kovsh/mobile';
+import { Card, EmptyState, ErrorView, Loading, Pill, T } from '@kovsh/mobile';
 import { api } from '@kovsh/mobile';
 import { dateTime, rub } from '@kovsh/mobile';
 import { VISIBLE_UI, whatNow, type OrderListItem } from '../../lib/orders';
@@ -14,15 +14,12 @@ export default function Orders() {
   const q = useQuery({ queryKey: ['orders'], queryFn: () => api<OrderListItem[]>('/client/orders'), refetchInterval: 30_000 });
   return (
     <ScrollView style={{ backgroundColor: t.bg }} contentContainerStyle={{ padding: space.lg, gap: space.md, width: '100%', maxWidth: 640, alignSelf: 'center' }}
-      refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} />}>
-      {q.isLoading ? <Loading /> : null}
+      refreshControl={<RefreshControl refreshing={q.isRefetching} tintColor={t.textMuted} onRefresh={() => { void q.refetch(); }} />}>
+      {q.isLoading ? <Loading variant="inline" /> : null}
       {q.error ? <ErrorView error={q.error} onRetry={() => q.refetch()} /> : null}
       {q.data && !q.data.length ? (
-        <View style={{ alignItems: 'center', gap: space.md, paddingVertical: space.xxl }}>
-          <T v="h3">Заказов пока нет</T>
-          <T muted center>Выберите технику — мы подберём исполнителя рядом с объектом.</T>
-          <Button title="Выбрать технику" onPress={() => router.navigate('/')} />
-        </View>
+        <EmptyState icon="clipboard" title="Заказов пока нет" text="Выберите технику — мы подберём исполнителя рядом с объектом."
+          action={{ title: 'Выбрать технику', onPress: () => router.navigate('/') }} />
       ) : null}
       {q.data?.map((o) => {
         const ui = VISIBLE_UI[o.visibleStatus];

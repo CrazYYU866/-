@@ -1,3 +1,4 @@
+import { FONT_FAMILY } from './fonts';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -97,7 +98,7 @@ export function LoginScreen({ title, subtitle }: { title: string; subtitle: stri
               placeholder="••••••"
               placeholderTextColor={t.textMuted}
               accessibilityLabel="Код из SMS"
-              style={[s.code, { color: t.text, borderColor: t.border, backgroundColor: t.surface }]}
+              style={[s.code, { color: t.text, borderColor: t.border, backgroundColor: t.surface, fontFamily: FONT_FAMILY.bold }]}
             />
             {error ? <Notice tone="danger">{error}</Notice> : null}
             <Button title="Войти" onPress={() => verify()} disabled={code.length < 4} loading={busy} />

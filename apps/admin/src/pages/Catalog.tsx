@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '../api';
-import { Action, Badge, DateTime, ErrorBox, Money, Table } from '../components/ui';
+import { Action, Badge, DateTime, ErrorBox, Money, Table, SkeletonRows } from '../components/ui';
 
 interface Attr { id: string; key: string; label: string; type: string; unit: { label: string } | null; required: boolean; filterable: boolean; inherited: boolean; options: string[] | null }
 interface Node { id: string; slug: string; name: string; isLeaf: boolean; archived: boolean; visibleToCustomers: boolean; visibleToPartners: boolean; yearRequired: boolean; attributes: Attr[]; children: Node[] }
@@ -29,7 +29,7 @@ export function CatalogPage({ role }: { role: string }) {
       <h1>Каталог техники</h1>
       <p className="muted">Каталог единый для приложения заказчика, приложения партнёра и админки. Новые категории и характеристики добавляются здесь, без программиста.</p>
       <div className="grid grid-2">
-        <div className="card"><div className="spread"><h2>Категории</h2>{can && <NewCategory parentId={null} />}</div>{q.data ? render(q.data) : 'Загрузка…'}</div>
+        <div className="card"><div className="spread"><h2>Категории</h2>{can && <NewCategory parentId={null} />}</div>{q.data ? render(q.data) : q.error ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : <SkeletonRows rows={6} cols={1} />}</div>
         <div className="card">
           {!current ? <div className="empty">Выберите категорию слева</div> : (
             <>

@@ -19,3 +19,21 @@ export function toneColors(t: Theme, tone: Tone): { bg: string; fg: string } {
     default: return { bg: t.surfaceAlt, fg: t.textMuted };
   }
 }
+
+/** Общий вид заголовков и вкладок навигации (шрифт Onest, цвета темы). */
+export function navTheme(t: Theme) {
+  return {
+    headerStyle: { backgroundColor: t.bg },
+    headerShadowVisible: false,
+    headerTintColor: t.text,
+    headerTitleStyle: { fontFamily: 'Onest_700Bold', fontSize: 17 },
+    headerLargeTitleStyle: { fontFamily: 'Onest_800ExtraBold' },
+    headerBackButtonDisplayMode: 'minimal' as const,
+    contentStyle: { backgroundColor: t.bg },
+    tabBarStyle: { backgroundColor: t.bg, borderTopColor: t.border },
+    tabBarActiveTintColor: t.text,
+    tabBarInactiveTintColor: t.textMuted,
+    tabBarLabelStyle: { fontFamily: 'Onest_600SemiBold', fontSize: 10, lineHeight: 12 },
+    sceneStyle: { backgroundColor: t.bg },
+  };
+}

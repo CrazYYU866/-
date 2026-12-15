@@ -1,6 +1,7 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { haptic } from './feedback';
 import { radius, space, useTheme } from './theme';
-import { T } from './ui';
+import { PressableScale, T } from './ui';
 
 export function Stepper({ value, onChange, min, max, step = 1, format, label }: { value: number; onChange: (v: number) => void; min: number; max: number; step?: number; format?: (v: number) => string; label?: string }) {
   const t = useTheme();
@@ -8,10 +9,11 @@ export function Stepper({ value, onChange, min, max, step = 1, format, label }: 
     const next = value + delta;
     const off = next < min || next > max;
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={`${label ?? ''} ${sign}`} disabled={off} onPress={() => onChange(next)}
-        style={[s.btn, { backgroundColor: t.surfaceAlt, opacity: off ? 0.35 : 1 }]}>
+      <PressableScale accessibilityRole="button" accessibilityLabel={`${label ?? ''} ${sign === '+' ? 'больше' : 'меньше'}`} disabled={off} scaleTo={0.92}
+        onPress={() => { haptic.select(); onChange(next); }}
+        style={[s.btn, { backgroundColor: t.control, opacity: off ? 0.35 : 1 }]}>
         <T v="h3">{sign}</T>
-      </Pressable>
+      </PressableScale>
     );
   };
   return (
@@ -26,5 +28,5 @@ export function Stepper({ value, onChange, min, max, step = 1, format, label }: 
 const s = StyleSheet.create({
   wrap: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   btn: { width: 40, height: 40, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  value: { minWidth: 64, textAlign: 'center', fontWeight: '600' },
+  value: { minWidth: 64, textAlign: 'center', fontWeight: '600', fontVariant: ['tabular-nums'] },
 });

@@ -1,4 +1,4 @@
-import { api, Button, Card, dateTime, ErrorView, Loading, Notice, Pill, rub, space, T, useTheme } from '@kovsh/mobile';
+import { api, Button, Card, dateTime, EmptyState, ErrorView, Loading, Notice, Pill, rub, space, T, useTheme } from '@kovsh/mobile';
 import { ORDER_STATUS_UI } from '@kovsh/ui';
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
@@ -18,9 +18,9 @@ export default function AgentOrders() {
       refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} />}>
       {!verified ? <Notice tone="warning">Оформлять заявки можно после проверки документов во вкладке «Компания».</Notice> : null}
       <Button title="Новая заявка за заказчика" disabled={!verified} onPress={() => router.push('/agent/new')} />
-      {q.isLoading ? <Loading /> : null}
+      {q.isLoading ? <Loading variant="inline" /> : null}
       {q.error ? <ErrorView error={q.error} onRetry={() => q.refetch()} /> : null}
-      {q.data && !q.data.length ? <T muted center>Заявок пока нет.</T> : null}
+      {q.data && !q.data.length ? <EmptyState icon="clipboard" title="Заявок пока нет" text="Здесь появятся заявки, которые вы оформили за заказчиков." /> : null}
       {q.data?.map((o) => {
         const ui = ORDER_STATUS_UI[o.status] ?? { label: o.status, tone: 'neutral' as const };
         return (

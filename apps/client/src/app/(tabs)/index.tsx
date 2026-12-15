@@ -43,7 +43,7 @@ export default function Catalog() {
           })}
         </View>
       ) : null}
-      {tree.isLoading || regions.isLoading ? <Loading /> : null}
+      {tree.isLoading || regions.isLoading ? <Loading variant="inline" /> : null}
       {tree.error || regions.error ? <ErrorView error={tree.error ?? regions.error} onRetry={() => { regions.refetch(); tree.refetch(); }} /> : null}
       {tree.data?.map((group) => {
         const items = leaves(group);

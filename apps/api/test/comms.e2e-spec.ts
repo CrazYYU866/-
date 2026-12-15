@@ -298,7 +298,13 @@ describe('Этап 8: уведомления, чат, звонки, GPS, оце�
     expect(onSite.body).toEqual({ mode: 'on_site', site: { lat: SITE.lat, lng: SITE.lng } });
     expect((await pool.query("SELECT count(*)::int AS n FROM location_pings WHERE order_id = $1 AND phase = 'on_site'", [id])).rows[0].n).toBe(1);
 
-    await status(w, id, ['in_progress', 'finished']);
+    // Во время работы координаты продолжают фиксироваться (П-2), заказчику движение не показывается.
+    await status(w, id, ['in_progress']);
+    await t.http().post('/api/v1/partner/operator/locations').set(inOrg(w.opToken, w.orgId)).send({ orderId: id, points: [{ ...north(0.05), recordedAt: new Date().toISOString() }] }).expect(200);
+    expect((await t.http().get(`/api/v1/client/orders/${id}/tracking`).set(bearer(c.token)).expect(200)).body).toEqual({ mode: 'on_site', site: { lat: SITE.lat, lng: SITE.lng } });
+    expect((await pool.query("SELECT count(*)::int AS n FROM location_pings WHERE order_id = $1 AND phase = 'on_site'", [id])).rows[0].n).toBe(2);
+
+    await status(w, id, ['finished']);
     await t.http().post('/api/v1/partner/operator/locations').set(inOrg(w.opToken, w.orgId)).send({ orderId: id, points: [{ ...SITE, recordedAt: new Date().toISOString() }] }).expect(409);
   });
 

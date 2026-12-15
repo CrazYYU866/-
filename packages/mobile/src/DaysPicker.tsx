@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { haptic } from './feedback';
 import { hoursWord } from './format';
 import { Stepper } from './Stepper';
 import { radius, space, useTheme } from './theme';
-import { Card, T } from './ui';
+import { Card, PressableScale, T } from './ui';
 
 export interface OrderDay { date: string; startTime: string; hours: number }
 
@@ -27,6 +28,7 @@ export function DaysPicker({ days, onChange }: { days: OrderDay[]; onChange: (d:
   const t = useTheme();
   const calendar = useMemo(() => nextDays(21), []);
   const toggle = (date: string) => {
+    haptic.select();
     if (days.some((d) => d.date === date)) return onChange(days.filter((d) => d.date !== date));
     const tpl = days[days.length - 1] ?? { startTime: '08:00', hours: 8 };
     onChange([...days, { date, startTime: tpl.startTime, hours: tpl.hours }].sort((a, b) => a.date.localeCompare(b.date)));
@@ -38,11 +40,12 @@ export function DaysPicker({ days, onChange }: { days: OrderDay[]; onChange: (d:
         {calendar.map((d) => {
           const on = days.some((x) => x.date === d.date);
           return (
-            <Pressable key={d.date} onPress={() => toggle(d.date)} accessibilityRole="checkbox" accessibilityState={{ checked: on }}
-              style={[s.day, { backgroundColor: on ? t.accent : t.surface, borderColor: on ? t.accent : t.border }]}>
-              <T v="small" style={{ color: on ? t.accentText : t.textMuted }}>{d.wd}</T>
-              <T style={{ fontWeight: '700', color: on ? t.accentText : t.text }}>{d.day}</T>
-            </Pressable>
+            <PressableScale key={d.date} onPress={() => toggle(d.date)} accessibilityRole="checkbox" accessibilityState={{ checked: on }}
+              accessibilityLabel={`${d.wd}, ${d.day}`}
+              style={[s.day, { backgroundColor: on ? t.selected : t.card }]}>
+              <T v="small" style={{ color: on ? t.selectedText : t.textMuted, opacity: on ? 0.75 : 1 }}>{d.wd}</T>
+              <T style={{ fontWeight: '700', color: on ? t.selectedText : t.text }}>{d.day}</T>
+            </PressableScale>
           );
         })}
       </ScrollView>
@@ -71,6 +74,6 @@ export function DaysPicker({ days, onChange }: { days: OrderDay[]; onChange: (d:
 }
 
 const s = StyleSheet.create({
-  day: { width: 72, paddingVertical: space.sm, borderRadius: radius.md, borderWidth: 1, alignItems: 'center', gap: 2 },
+  day: { width: 72, paddingVertical: space.sm, borderRadius: radius.md, alignItems: 'center', gap: 2 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
 });

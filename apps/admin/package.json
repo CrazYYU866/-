@@ -12,8 +12,10 @@
     "test": "echo \"admin: e2e screenshots via scripts\""
   },
   "dependencies": {
+    "@expo-google-fonts/onest": "0.4.2",
     "@kovsh/ui": "workspace:*",
     "@tanstack/react-query": "^5.108.3",
+    "lucide-react": "1.91.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-router-dom": "^7.18.6"

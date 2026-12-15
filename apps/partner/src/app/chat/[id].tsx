@@ -3,7 +3,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Icon } from '@kovsh/mobile';
+import { Icon, FONT_FAMILY } from '@kovsh/mobile';
 import { ErrorView, Loading, Notice, T } from '@kovsh/mobile';
 import { api, auth, post } from '@kovsh/mobile';
 import { time } from '@kovsh/mobile';
@@ -35,7 +35,7 @@ export default function Chat() {
   return (
     <SafeAreaView edges={['bottom']} style={{ flex: 1, backgroundColor: t.bg }}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
-        {q.isLoading ? <Loading /> : null}
+        {q.isLoading ? <Loading variant="spinner" /> : null}
         {q.error ? <View style={{ padding: space.lg }}><ErrorView error={q.error} onRetry={() => q.refetch()} /></View> : null}
         <FlatList
           ref={list}
@@ -63,7 +63,7 @@ export default function Chat() {
             placeholder="Сообщение"
             placeholderTextColor={t.textMuted}
             multiline
-            style={[s.input, { color: t.text, backgroundColor: t.surfaceAlt }]}
+            style={[s.input, { color: t.text, backgroundColor: t.surfaceAlt, fontFamily: FONT_FAMILY.regular }]}
           />
           <Pressable accessibilityRole="button" accessibilityLabel="Отправить" disabled={!text.trim() || send.isPending} onPress={() => send.mutate(text.trim())}
             style={[s.send, { backgroundColor: t.accent, opacity: !text.trim() || send.isPending ? 0.4 : 1 }]}>

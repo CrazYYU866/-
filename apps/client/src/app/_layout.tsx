@@ -1,8 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { ApiError, configureApi, Loading, SessionProvider, usePushNavigation, usePushRegistration, useSession, useUserRealtime, useTheme } from '@kovsh/mobile';
+import { ApiError, AppRoot, configureApi, Loading, navTheme, SessionProvider, usePushNavigation, usePushRegistration, useSession, useUserRealtime, useTheme } from '@kovsh/mobile';
 import { useCallback, useState } from 'react';
 
 configureApi('client');
@@ -15,17 +14,9 @@ function RootStack() {
   usePushNavigation(useCallback((d: { orderId?: string }) => {
     if (d.orderId) router.push({ pathname: '/order/[id]', params: { id: d.orderId } });
   }, []));
-  if (!ready) return <Loading />;
+  if (!ready) return <Loading variant="blank" />;
   return (
-    <Stack
-      screenOptions={{
-        headerStyle: { backgroundColor: t.surface },
-        headerTintColor: t.text,
-        headerTitleStyle: { fontWeight: '600' },
-        contentStyle: { backgroundColor: t.bg },
-        headerBackButtonDisplayMode: 'minimal',
-      }}
-    >
+    <Stack screenOptions={stackOptions(t)}>
       {/* Заявка по SMS-ссылке — доступна и без входа (Н-30). */}
       <Stack.Screen name="o/[token]" options={{ title: 'Заявка' }} />
       <Stack.Protected guard={!session}>
@@ -43,6 +34,11 @@ function RootStack() {
   );
 }
 
+function stackOptions(t: ReturnType<typeof useTheme>) {
+  const n = navTheme(t);
+  return { headerStyle: n.headerStyle, headerShadowVisible: n.headerShadowVisible, headerTintColor: n.headerTintColor, headerTitleStyle: n.headerTitleStyle, contentStyle: n.contentStyle, headerBackButtonDisplayMode: n.headerBackButtonDisplayMode };
+}
+
 export default function RootLayout() {
   const [client] = useState(
     () =>
@@ -53,13 +49,13 @@ export default function RootLayout() {
       }),
   );
   return (
-    <SafeAreaProvider>
+    <AppRoot>
       <QueryClientProvider client={client}>
         <SessionProvider>
           <StatusBar style="auto" />
           <RootStack />
         </SessionProvider>
       </QueryClientProvider>
-    </SafeAreaProvider>
+    </AppRoot>
   );
 }

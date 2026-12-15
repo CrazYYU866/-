@@ -38,44 +38,71 @@ export const pendingStatusCount = async (orderId?: string) => (await read<Status
 
 let flushing: Promise<void> | null = null;
 
-/** Отправить накопленное. Ошибка сети — оставить в очереди; отказ сервера по событию — убрать (сервер вернул результат). */
+type PointStore = Record<string, { orgId: string; points: GpsPoint[] }>;
+const pointKey = (p: GpsPoint) => `${p.recordedAt}|${p.lat}|${p.lng}`;
+const readPoints = async (): Promise<PointStore> => {
+  const cur = await read<PointStore>(POINTS);
+  return Array.isArray(cur) ? {} : cur;
+};
+async function removePoints(orderId: string, sent: GpsPoint[]) {
+  const keys = new Set(sent.map(pointKey));
+  const cur = await readPoints();
+  if (!cur[orderId]) return;
+  cur[orderId].points = cur[orderId].points.filter((p) => !keys.has(pointKey(p)));
+  if (!cur[orderId].points.length) delete cur[orderId];
+  await write(POINTS, cur);
+}
+async function removeEvents(ids: Set<string>) {
+  await write(EVENTS, (await read<StatusEvent[]>(EVENTS)).filter((e) => !ids.has(e.clientEventId)));
+}
+/** Ошибка, после которой отправку по заказу нужно прервать и повторить позже (нет сети, сбой сервера, истёк вход). */
+const retryLater = (err: unknown) => !(err instanceof ApiError) || err.status === 0 || err.status >= 500 || err.status === 401;
+
+/**
+ * Отправить накопленное. Статусы и координаты по заказу уходят строго в порядке времени записи:
+ * сервер относит точку к поездке или к работе на объекте по текущему статусу смены (П-2),
+ * поэтому точки, снятые до «Завершил работу», должны дойти раньше этого статуса.
+ * Ошибка сети — всё остаётся в очереди; отказ сервера (4xx) — повтор не поможет, отклонённое убирается (С-29).
+ */
 export function flushQueue(): Promise<void> {
   flushing ??= (async () => {
     try {
       const events = await read<StatusEvent[]>(EVENTS);
-      const byOrder = new Map<string, StatusEvent[]>();
-      for (const e of events) byOrder.set(e.orderId, [...(byOrder.get(e.orderId) ?? []), e]);
-      for (const [orderId, list] of byOrder) {
-        try {
-          await api(`/partner/operator/orders/${orderId}/status-events`, {
-            method: 'POST',
-            body: { events: list.slice(0, 50).map(({ orderId: _o, orgId: _g, ...rest }) => rest) },
-            orgOverride: list[0]!.orgId,
-          });
-          const sent = new Set(list.slice(0, 50).map((e) => e.clientEventId));
-          await write(EVENTS, (await read<StatusEvent[]>(EVENTS)).filter((e) => !sent.has(e.clientEventId)));
-        } catch (err) {
-          if (!(err instanceof ApiError) || err.status === 0 || err.status >= 500) continue;
-          // 4xx: сервер отклонил пачку (заказ отменён, нет прав) — повтор не поможет (С-29).
-          const drop = new Set(list.map((e) => e.clientEventId));
-          await write(EVENTS, (await read<StatusEvent[]>(EVENTS)).filter((e) => !drop.has(e.clientEventId)));
-        }
-      }
-      const points = await read<Record<string, { orgId: string; points: GpsPoint[] }>>(POINTS);
-      for (const [orderId, entry] of Object.entries(Array.isArray(points) ? {} : points)) {
-        const batch = entry.points.slice(0, 500);
-        if (!batch.length) continue;
-        try {
-          await post('/partner/operator/locations', { orderId, points: batch }, entry.orgId);
-          const cur = await read<Record<string, { orgId: string; points: GpsPoint[] }>>(POINTS);
-          if (cur[orderId]) cur[orderId].points = cur[orderId].points.slice(batch.length);
-          await write(POINTS, cur);
-        } catch (err) {
-          if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 401) {
-            const cur = await read<Record<string, { orgId: string; points: GpsPoint[] }>>(POINTS);
-            delete cur[orderId];
-            await write(POINTS, cur);
+      const points = await readPoints();
+      const orders = new Set([...events.map((e) => e.orderId), ...Object.keys(points)]);
+      for (const orderId of orders) {
+        const evs = events.filter((e) => e.orderId === orderId).sort((x, y) => x.recordedAt.localeCompare(y.recordedAt));
+        const pts = [...(points[orderId]?.points ?? [])].sort((x, y) => x.recordedAt.localeCompare(y.recordedAt));
+        const orgId = evs[0]?.orgId ?? points[orderId]?.orgId ?? '';
+        while (evs.length || pts.length) {
+          const nextEvent = evs[0];
+          // 1) точки, снятые раньше ближайшего статуса
+          const until = nextEvent ? pts.findIndex((p) => p.recordedAt >= nextEvent.recordedAt) : -1;
+          const before = pts.splice(0, Math.min(until === -1 ? pts.length : until, 500));
+          if (before.length) {
+            try {
+              await post('/partner/operator/locations', { orderId, points: before }, points[orderId]?.orgId ?? orgId);
+            } catch (err) {
+              if (retryLater(err)) break;
+            }
+            await removePoints(orderId, before);
+            continue;
           }
+          if (!nextEvent) break;
+          // 2) статусы до следующей точки
+          const nextPoint = pts[0];
+          const group = evs.filter((e) => !nextPoint || e.recordedAt <= nextPoint.recordedAt).slice(0, 50);
+          try {
+            await api(`/partner/operator/orders/${orderId}/status-events`, {
+              method: 'POST',
+              body: { events: group.map(({ orderId: _o, orgId: _g, ...rest }) => rest) },
+              orgOverride: group[0]!.orgId,
+            });
+          } catch (err) {
+            if (retryLater(err)) break;
+          }
+          await removeEvents(new Set(group.map((e) => e.clientEventId)));
+          evs.splice(0, group.length);
         }
       }
     } finally {

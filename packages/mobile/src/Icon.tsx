@@ -1,29 +1,114 @@
+import type { ComponentType } from 'react';
 import Svg, { Path } from 'react-native-svg';
+// Иконки Lucide (ISC) — по одному файлу на иконку, чтобы в сборку попадали только используемые.
+import ArrowRight from 'lucide-react-native/icons/arrow-right';
+import Bell from 'lucide-react-native/icons/bell';
+import Building2 from 'lucide-react-native/icons/building-2';
+import Calendar from 'lucide-react-native/icons/calendar';
+import Camera from 'lucide-react-native/icons/camera';
+import Check from 'lucide-react-native/icons/check';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import CircleAlert from 'lucide-react-native/icons/circle-alert';
+import CircleCheck from 'lucide-react-native/icons/circle-check';
+import CircleX from 'lucide-react-native/icons/circle-x';
+import ClipboardList from 'lucide-react-native/icons/clipboard-list';
+import Clock from 'lucide-react-native/icons/clock';
+import FileText from 'lucide-react-native/icons/file-text';
+import HardHat from 'lucide-react-native/icons/hard-hat';
+import House from 'lucide-react-native/icons/house';
+import ImageIcon from 'lucide-react-native/icons/image';
+import Inbox from 'lucide-react-native/icons/inbox';
+import Info from 'lucide-react-native/icons/info';
+import List from 'lucide-react-native/icons/list';
+import Locate from 'lucide-react-native/icons/locate';
+import LogOut from 'lucide-react-native/icons/log-out';
+import MapPin from 'lucide-react-native/icons/map-pin';
+import MessageCircle from 'lucide-react-native/icons/message-circle';
+import Navigation from 'lucide-react-native/icons/navigation';
+import Package from 'lucide-react-native/icons/package';
+import Phone from 'lucide-react-native/icons/phone';
+import Plus from 'lucide-react-native/icons/plus';
+import Power from 'lucide-react-native/icons/power';
+import RefreshCw from 'lucide-react-native/icons/refresh-cw';
+import Search from 'lucide-react-native/icons/search';
+import Send from 'lucide-react-native/icons/send';
+import Settings from 'lucide-react-native/icons/settings';
+import ShieldCheck from 'lucide-react-native/icons/shield-check';
+import Star from 'lucide-react-native/icons/star';
+import Timer from 'lucide-react-native/icons/timer';
+import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
+import Truck from 'lucide-react-native/icons/truck';
+import User from 'lucide-react-native/icons/user';
+import Users from 'lucide-react-native/icons/users';
+import Wallet from 'lucide-react-native/icons/wallet';
+import WifiOff from 'lucide-react-native/icons/wifi-off';
+import X from 'lucide-react-native/icons/x';
 
-const PATHS: Record<string, string> = {
+type LucideProps = { size?: number; color?: string; strokeWidth?: number; fill?: string };
+
+/** Имена иконок приложения. Старые имена (chat, pin, nav, close, chevron) сохранены — экраны не меняются. */
+const LUCIDE = {
+  arrow: ArrowRight,
+  back: ChevronLeft,
+  bell: Bell,
+  building: Building2,
+  calendar: Calendar,
+  camera: Camera,
+  chat: MessageCircle,
+  check: Check,
+  checkCircle: CircleCheck,
+  chevron: ChevronRight,
+  chevronDown: ChevronDown,
+  clipboard: ClipboardList,
+  clock: Clock,
+  close: X,
+  document: FileText,
+  error: CircleX,
+  helmet: HardHat,
+  home: House,
+  image: ImageIcon,
+  inbox: Inbox,
+  info: Info,
+  list: List,
+  locate: Locate,
+  logout: LogOut,
+  nav: Navigation,
+  offline: WifiOff,
+  package: Package,
+  phone: Phone,
+  pin: MapPin,
+  plus: Plus,
+  power: Power,
+  refresh: RefreshCw,
+  search: Search,
+  send: Send,
+  settings: Settings,
+  shield: ShieldCheck,
+  star: Star,
+  timer: Timer,
+  truck: Truck,
+  user: User,
+  users: Users,
+  wallet: Wallet,
+  warning: TriangleAlert,
+  alert: CircleAlert,
+} satisfies Record<string, ComponentType<LucideProps>>;
+
+/** Рисованные иконки техники (своего набора у Lucide нет; полный набор групп — отдельный этап). */
+const CUSTOM: Record<string, string> = {
   excavator: 'M3 17h11M5 17a2 2 0 1 0 0 .01M12 17a2 2 0 1 0 0 .01M3 14h11v-4H8L6 14M14 12l4-7 3 3-2 4h-2',
-  list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
-  user: 'M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10',
-  chat: 'M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z',
-  phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z',
-  pin: 'M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5',
-  plus: 'M12 5v14M5 12h14',
-  close: 'M18 6 6 18M6 6l12 12',
-  star: 'M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z',
-  clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
-  chevron: 'M9 18l6-6-6-6',
-  send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
-  bell: 'M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0',
-  power: 'M18.36 6.64a9 9 0 1 1-12.73 0M12 2v10',
-  camera: 'M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8',
-  nav: 'M3 11l19-9-9 19-2-8-8-2z',
-  locate: 'M12 2v3M12 19v3M2 12h3M19 12h3M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10',
 };
 
-export function Icon({ name, size = 22, color, fill }: { name: keyof typeof PATHS | string; size?: number; color: string; fill?: string }) {
+export type IconName = keyof typeof LUCIDE | 'excavator';
+
+export function Icon({ name, size = 22, color, fill, strokeWidth = 2 }: { name: IconName; size?: number; color: string; fill?: string; strokeWidth?: number }) {
+  const L = (LUCIDE as Record<string, ComponentType<LucideProps>>)[name];
+  if (L) return <L size={size} color={color} strokeWidth={strokeWidth} fill={fill ?? 'none'} />;
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-      <Path d={PATHS[name] ?? ''} fill={fill ?? 'none'} />
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+      <Path d={CUSTOM[name] ?? ''} fill={fill ?? 'none'} />
     </Svg>
   );
 }

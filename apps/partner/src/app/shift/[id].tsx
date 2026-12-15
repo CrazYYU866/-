@@ -1,19 +1,19 @@
-import { api, auth, Button, Card, Choice, dateShort, ErrorView, Field, hoursWord, Icon, Loading, Notice, Pill, post, Section, space, Stepper, T, time, useOrderRealtime, useTheme } from '@kovsh/mobile';
+import { api, auth, Button, haptic, Card, Choice, dateShort, ErrorView, Field, hoursWord, Icon, Loading, Notice, Pill, post, Section, space, Stepper, T, time, useOrderRealtime, useTheme } from '@kovsh/mobile';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Linking, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { isExpoGo, needsBackgroundDisclosure, pointForStatus, startTracking, stopTracking } from '../../lib/gps';
+import { ensureTracking, trackingOrder, isExpoGo, needsBackgroundDisclosure, pointForStatus, startTracking, stopTracking } from '../../lib/gps';
 import { useOrg } from '../../lib/org';
 import { enqueueStatus, flushQueue, pendingStatusCount } from '../../lib/queue';
 import { SHIFT_LABEL, type PartnerOrder } from '../../lib/types';
 
 type Step = 'en_route' | 'arrived' | 'in_progress' | 'finished';
 const NEXT: Record<string, { step: Step; label: string; hint: string } | undefined> = {
-  pending: { step: 'en_route', label: 'Выехал', hint: 'Заказчик начнёт видеть, где вы. Передача координат — только в пути.' },
-  en_route: { step: 'arrived', label: 'Прибыл на объект', hint: 'Передача координат остановится.' },
+  pending: { step: 'en_route', label: 'Выехал', hint: 'Заказчик начнёт видеть, где вы. Координаты передаются с этого момента до «Завершил работу».' },
+  en_route: { step: 'arrived', label: 'Прибыл на объект', hint: 'Заказчик перестанет видеть движение. Координаты продолжат фиксироваться до завершения работы — для контроля заказа и разбора спорных ситуаций.' },
   arrived: { step: 'in_progress', label: 'Начал работу', hint: 'С этого момента идёт время работы.' },
-  in_progress: { step: 'finished', label: 'Завершил работу', hint: 'Заказчик подтвердит завершение.' },
+  in_progress: { step: 'finished', label: 'Завершил работу', hint: 'Передача координат прекратится. Заказчик подтвердит завершение.' },
 };
 const WORKING = ['arrived', 'in_progress'];
 
@@ -42,8 +42,18 @@ export default function ShiftScreen() {
   const next = NEXT[status];
   const cancelled = o && ['cancelled', 'cancelled_unpaid', 'refund_pending', 'search_failed'].includes(o.status);
 
+  // Передача должна идти с «Выехал» до «Завершил работу»: возобновить после перезапуска приложения, остановить при отмене.
+  useEffect(() => {
+    if (!current || !shift) return;
+    if (cancelled || status === 'finished') { trackingOrder().then((o) => (o === id ? stopTracking() : undefined)).catch(() => undefined); return; }
+    if (status === 'en_route') void ensureTracking(id, current.orgId, 'en_route');
+    else if (WORKING.includes(status)) void ensureTracking(id, current.orgId, 'on_site');
+  }, [id, current, shift?.id, status, cancelled]);
+
   const [disclosure, setDisclosure] = useState(false);
   const press = useMutation({
+    // Отметка работает и без связи (Р-18): не ждать сеть, а сразу сохранять в очередь на телефоне.
+    networkMode: 'always',
     mutationFn: async ({ step, background = true }: { step: Step; background?: boolean }) => {
       setGpsNote(null);
       if (step === 'en_route') {
@@ -51,12 +61,16 @@ export default function ShiftScreen() {
         if (!r.ok) setGpsNote(r.reason === 'permission_denied' ? 'Нет доступа к геолокации — заказчик не увидит, где вы. Разрешите доступ в настройках телефона.' : 'Геолокация выключена. Включите её, чтобы заказчик видел, где вы.');
         else if (!r.background && Platform.OS !== 'web') setGpsNote(isExpoGo ? 'Режим Expo Go: координаты передаются, только пока приложение открыто. Фоновая передача — в полной сборке приложения.' : 'Разрешите доступ к геолокации «Всегда», иначе при свёрнутом приложении координаты не передаются.');
       }
-      if (step === 'arrived') await stopTracking();
+      // После «Прибыл» передача продолжается реже и без показа заказчику; после «Завершил работу» — прекращается (П-2).
+      if (step === 'arrived') await startTracking(id, current!.orgId, false, 'on_site').catch(() => undefined);
+      if (step === 'finished') await stopTracking();
       const where = await pointForStatus();
       await enqueueStatus({ orderId: id, orgId: current!.orgId, status: step, ...where });
       setLocal(step);
-      await flushQueue();
+      haptic.success();
+      // Отметка уже сохранена на телефоне; отправка — в фоне, экран не ждёт сеть (Р-18).
       await refreshPending();
+      void flushQueue().catch(() => undefined).finally(() => { void refreshPending(); qc.invalidateQueries({ queryKey: ['op-order', id] }); });
     },
     onSettled: () => { qc.invalidateQueries({ queryKey: ['op-order', id] }); qc.invalidateQueries({ queryKey: ['my-shifts'] }); },
   });
@@ -77,7 +91,10 @@ export default function ShiftScreen() {
 
       {cancelled ? <Notice tone="danger">Заказ отменён. Выполнять его не нужно.</Notice> : null}
       {pending > 0 ? <Notice tone="warning">{`Нет связи: ${pending} отметк${pending === 1 ? 'а' : 'и'} сохранен${pending === 1 ? 'а' : 'ы'} на телефоне и отправ${pending === 1 ? 'ится' : 'ятся'} автоматически.`}</Notice> : null}
-      {gpsNote ? <Notice tone="warning">{gpsNote}</Notice> : status === 'en_route' ? <Notice tone="success">Заказчик видит, где вы. Координаты передаются до нажатия «Прибыл».</Notice> : null}
+      {gpsNote ? <Notice tone="warning">{gpsNote}</Notice>
+        : status === 'en_route' ? <Notice tone="success">Заказчик видит, где вы. После «Прибыл на объект» движение ему показываться не будет.</Notice>
+        : WORKING.includes(status) && !cancelled ? <Notice tone="info">Координаты фиксируются для контроля заказа и возможного разбора спорных ситуаций. Заказчик ваше движение не видит. Передача прекратится после «Завершил работу».</Notice>
+        : null}
 
       {!cancelled && next && o.status !== 'awaiting_prepayment' ? (
         <View style={{ gap: space.sm }}>
@@ -93,7 +110,8 @@ export default function ShiftScreen() {
         <Card accent>
           <T v="h3">Геолокация в пути</T>
           <T>Пока вы едете к объекту, приложение передаёт ваше местоположение заказчику и диспетчеру — в том числе когда приложение свёрнуто или экран заблокирован.</T>
-          <T>Передача начинается после «Выехал» и прекращается после «Прибыл». В другое время местоположение не собирается. Трек хранится 48 часов после завершения заказа.</T>
+          <T>После «Прибыл на объект» заказчик движение больше не видит, но координаты продолжают фиксироваться до «Завершил работу» — для контроля заказа и разбора спорных ситуаций.</T>
+          <T>Передача начинается после «Выехал» и прекращается после «Завершил работу». В другое время местоположение не собирается. Трек хранится 48 часов после завершения заказа, а если по заказу открыт спор — до его закрытия.</T>
           <T v="small" muted>Далее телефон спросит разрешение — выберите «Разрешить всегда» (Android) или «Всегда» (iPhone).</T>
           <Button title="Продолжить" onPress={() => { setDisclosure(false); press.mutate({ step: 'en_route' }); }} />
           <Button kind="ghost" title="Только пока приложение открыто" onPress={() => { setDisclosure(false); press.mutate({ step: 'en_route', background: false }); }} />

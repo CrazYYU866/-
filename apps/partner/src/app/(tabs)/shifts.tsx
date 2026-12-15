@@ -16,7 +16,7 @@ export default function Shifts() {
   return (
     <ScrollView style={{ backgroundColor: t.bg }} contentContainerStyle={{ padding: space.lg, gap: space.md, width: '100%', maxWidth: 640, alignSelf: 'center' }}
       refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} />}>
-      {q.isLoading ? <Loading /> : null}
+      {q.isLoading ? <Loading variant="inline" /> : null}
       {q.error ? <ErrorView error={q.error} onRetry={() => q.refetch()} /> : null}
       {q.data && !upcoming.length ? <Notice tone="info">Назначенных смен нет. Когда диспетчер назначит вас на заказ, он появится здесь.</Notice> : null}
       {upcoming.map((s, i) => <ShiftItem key={`${s.orderId}-${s.shiftSeq}`} s={s} highlight={i === 0} />)}

@@ -110,7 +110,7 @@ function ShiftCard({ order: o, shift: s, onDone }: { order: PartnerOrder; shift:
       {canAssign && !open ? <Button small kind={s.operator ? 'secondary' : 'primary'} title={s.operator ? 'Заменить машиниста' : 'Назначить машиниста'} onPress={() => setOpen(true)} /> : null}
       {open ? (
         <View style={{ gap: space.sm }}>
-          {ops.isLoading ? <Loading /> : null}
+          {ops.isLoading ? <Loading variant="spinner" /> : null}
           {ops.data && !ops.data.operators.length ? <Notice tone="warning">Нет проверенных машинистов. Добавьте сотрудника и загрузите его документы.</Notice> : null}
           {ops.data?.operators.length ? (
             <Choice value={pick} onChange={setPick} options={ops.data.operators.map((m) => ({ value: m.memberId, label: m.fullName ?? 'Без имени', hint: m.free ? 'Свободен в этот день' : 'Занят в этот день' }))} />
