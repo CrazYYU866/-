@@ -98,9 +98,10 @@ export class OperatorService {
         // Отдельная запись события машиниста с данными устройства.
         await tx.execute(sql`
           INSERT INTO order_status_history (order_id, shift_id, from_status, to_status, actor_type, actor_id, client_event_id,
-            device_recorded_at, point, location_unavailable_reason, reason)
+            device_recorded_at, point, point_accuracy_m, point_recorded_at, location_unavailable_reason, reason)
           VALUES (${orderId}, ${shift.id}, ${shift.status}, ${'shift:' + e.status}, 'operator', ${userId}, ${e.clientEventId},
-            ${e.recordedAt}, ${point}, ${e.point ? null : e.locationUnavailableReason ?? 'unknown'}, NULL)`);
+            ${e.recordedAt}, ${point}, ${e.point?.accuracy ?? null}, ${e.point?.recordedAt ?? null},
+            ${e.point ? null : e.locationUnavailableReason ?? 'unknown'}, NULL)`);
         if (orderTo === 'awaiting_completion_confirmation') {
           const hours = await this.settings.get('completion_auto_confirm_hours');
           await this.core.jobs.schedule('auto_complete', { orderId }, new Date(Date.now() + hours * 3_600_000), { dedupeKey: `order:${orderId}:autocomplete`, tx });

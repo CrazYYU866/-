@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Linking, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { ensureTracking, trackingOrder, isExpoGo, needsBackgroundDisclosure, pointForStatus, startTracking, stopTracking } from '../../lib/gps';
+import { ensureTracking, trackingOrder, isExpoGo, needsBackgroundDisclosure, pointForStatus, requestLocationAccess, startTracking, stopTracking } from '../../lib/gps';
 import { useOrg } from '../../lib/org';
 import { enqueueStatus, flushQueue, pendingStatusCount } from '../../lib/queue';
 import { SHIFT_LABEL, type PartnerOrder } from '../../lib/types';
@@ -55,17 +55,22 @@ export default function ShiftScreen() {
     // Отметка работает и без связи (Р-18): не ждать сеть, а сразу сохранять в очередь на телефоне.
     networkMode: 'always',
     mutationFn: async ({ step, background = true }: { step: Step; background?: boolean }) => {
+      // Время отметки — момент нажатия: точки, снятые после него, относятся уже к новому этапу.
+      const pressedAt = new Date().toISOString();
       setGpsNote(null);
+      // Сначала отметка (с координатами и временем), потом включение/переключение передачи: иначе первая точка
+      // могла бы уйти на сервер раньше «Выехал» и быть отклонена.
+      if (step === 'en_route') await requestLocationAccess();
+      if (step === 'finished') await stopTracking();
+      const where = await pointForStatus();
+      await enqueueStatus({ orderId: id, orgId: current!.orgId, status: step, recordedAt: pressedAt, ...where });
       if (step === 'en_route') {
         const r = await startTracking(id, current!.orgId, background);
         if (!r.ok) setGpsNote(r.reason === 'permission_denied' ? 'Нет доступа к геолокации — заказчик не увидит, где вы. Разрешите доступ в настройках телефона.' : 'Геолокация выключена. Включите её, чтобы заказчик видел, где вы.');
         else if (!r.background && Platform.OS !== 'web') setGpsNote(isExpoGo ? 'Режим Expo Go: координаты передаются, только пока приложение открыто. Фоновая передача — в полной сборке приложения.' : 'Разрешите доступ к геолокации «Всегда», иначе при свёрнутом приложении координаты не передаются.');
       }
-      // После «Прибыл» передача продолжается реже и без показа заказчику; после «Завершил работу» — прекращается (П-2).
+      // После «Прибыл» передача продолжается реже и без показа заказчику; после «Завершил работу» — прекращена (П-2).
       if (step === 'arrived') await startTracking(id, current!.orgId, false, 'on_site').catch(() => undefined);
-      if (step === 'finished') await stopTracking();
-      const where = await pointForStatus();
-      await enqueueStatus({ orderId: id, orgId: current!.orgId, status: step, ...where });
       setLocal(step);
       haptic.success();
       // Отметка уже сохранена на телефоне; отправка — в фоне, экран не ждёт сеть (Р-18).

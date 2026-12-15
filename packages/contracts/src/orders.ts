@@ -34,7 +34,11 @@ export const StatusEventsSchema = z.object({
         clientEventId: z.string().uuid(),
         status: z.enum(OPERATOR_STATUSES),
         recordedAt: z.string().datetime({ offset: true }),
-        point: GeoPointSchema.optional(),
+        /** Координаты в момент отметки; accuracy — погрешность (м), recordedAt — когда телефон получил координаты. */
+        point: GeoPointSchema.extend({
+          accuracy: z.number().min(0).max(10_000).optional(),
+          recordedAt: z.string().datetime({ offset: true }).optional(),
+        }).optional(),
         locationUnavailableReason: z.enum(LOCATION_UNAVAILABLE_REASONS).optional(),
       }),
     )

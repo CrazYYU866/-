@@ -4,7 +4,7 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
-import { enqueuePoints, flushQueue, type GpsPoint } from './queue';
+import { enqueuePoints, flushQueue, setTrackingNotActiveHandler, type GpsPoint, type StatusPoint } from './queue';
 
 /**
  * GPS машиниста (ТЗ §9, П-1, П-2): координаты передаются с «Выехал» до «Завершил работу».
@@ -38,6 +38,8 @@ const toPoint = (l: Location.LocationObject): GpsPoint => ({
   accuracy: l.coords.accuracy ?? undefined,
   speed: l.coords.speed !== null && l.coords.speed >= 0 ? Math.min(l.coords.speed, 100) : undefined,
   heading: l.coords.heading !== null && l.coords.heading >= 0 ? l.coords.heading : undefined,
+  // Android: местоположение подменено программой — сервер отметит точку как недостоверную.
+  mocked: l.mocked ? true : undefined,
   recordedAt: new Date(l.timestamp).toISOString(),
 });
 
@@ -65,6 +67,11 @@ export type StartResult = { ok: true; background: boolean } | { ok: false; reaso
 export async function needsBackgroundDisclosure(): Promise<boolean> {
   if (Platform.OS === 'web' || isExpoGo) return false;
   return (await Location.getBackgroundPermissionsAsync()).status !== 'granted';
+}
+
+/** Запрос доступа к геолокации «при использовании» (перед первой отметкой «Выехал»). Отказ не мешает отметить статус. */
+export async function requestLocationAccess(): Promise<boolean> {
+  return (await Location.requestForegroundPermissionsAsync().catch(() => null))?.status === 'granted';
 }
 
 export async function startTracking(orderId: string, orgId = getOrgId() ?? '', askBackground = true, phase: TrackPhase = 'en_route'): Promise<StartResult> {
@@ -129,20 +136,38 @@ export async function stopTracking(): Promise<void> {
 
 export const trackingOrder = async () => (await active())?.orderId ?? null;
 
-/** Точка для события статуса; если получить нельзя — причина (сервер принимает статус и без координат). */
-export async function pointForStatus(): Promise<{ point?: { lat: number; lng: number }; locationUnavailableReason?: 'permission_denied' | 'gps_off' | 'timeout' | 'unknown' }> {
+/**
+ * Координаты для отметки статуса («Выехал», «Прибыл», «Начал работу», «Завершил работу»): место, погрешность и время,
+ * когда телефон их получил. Если получить нельзя — причина (сервер принимает статус и без координат).
+ * Пока идёт передача, у телефона уже есть свежая точка — берём её сразу; иначе ждём новую не дольше 5 секунд.
+ */
+export async function pointForStatus(): Promise<{ point?: StatusPoint; locationUnavailableReason?: 'permission_denied' | 'gps_off' | 'timeout' | 'unknown' }> {
+  const asPoint = (l: Location.LocationObject): StatusPoint => ({
+    lat: l.coords.latitude,
+    lng: l.coords.longitude,
+    accuracy: l.coords.accuracy ?? undefined,
+    recordedAt: new Date(l.timestamp).toISOString(),
+  });
+  const wait = <T,>(ms: number, value: T) => new Promise<T>((r) => setTimeout(() => r(value), ms));
   // Отметка статуса не должна ждать GPS дольше 8 секунд: без точки сервер её всё равно примет.
-  const timeout = new Promise<{ locationUnavailableReason: 'timeout' }>((r) => setTimeout(() => r({ locationUnavailableReason: 'timeout' }), 8_000));
   const lookup = (async () => {
     try {
       const perm = await Location.getForegroundPermissionsAsync();
       if (perm.status !== 'granted') return { locationUnavailableReason: 'permission_denied' as const };
-      const pos = (await Location.getLastKnownPositionAsync({ maxAge: 60_000 }).catch(() => null))
-        ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }));
-      return { point: { lat: pos.coords.latitude, lng: pos.coords.longitude } };
+      if (Platform.OS !== 'web' && !(await Location.hasServicesEnabledAsync())) return { locationUnavailableReason: 'gps_off' as const };
+      const last = await Location.getLastKnownPositionAsync({ maxAge: 120_000 }).catch(() => null);
+      if (last && Date.now() - last.timestamp <= 20_000 && (last.coords.accuracy ?? 0) <= 50) return { point: asPoint(last) };
+      const fresh = await Promise.race([Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null), wait(5_000, null)]);
+      const best = fresh ?? last;
+      return best ? { point: asPoint(best) } : { locationUnavailableReason: 'timeout' as const };
     } catch {
       return { locationUnavailableReason: 'unknown' as const };
     }
   })();
-  return Promise.race([lookup, timeout]);
+  return Promise.race([lookup, wait(8_000, { locationUnavailableReason: 'timeout' as const })]);
 }
+
+// Сервер сообщил, что передача по заказу больше не нужна (например, заказ отменили, пока машинист был без связи), — останавливаем.
+setTrackingNotActiveHandler((orderId) => {
+  void trackingOrder().then((o) => (o === orderId ? stopTracking() : undefined)).catch(() => undefined);
+});

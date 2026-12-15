@@ -15,6 +15,8 @@ export const LocationBatchSchema = z.object({
         speed: z.number().min(0).max(100).optional(),
         heading: z.number().min(0).max(360).optional(),
         battery: z.number().min(0).max(1).optional(),
+        /** Android сообщает, что местоположение подменено программой. */
+        mocked: z.boolean().optional(),
         recordedAt: z.string().datetime({ offset: true }),
       }),
     )

@@ -149,15 +149,32 @@ function OrderChat({ id }: { id: string }) {
   </>;
 }
 
+interface GpsMark { status: string; device_recorded_at: string | null; received_at: string; lat: number | null; lng: number | null; point_accuracy_m: number | null; point_recorded_at: string | null; location_unavailable_reason: string | null }
+const NO_POINT: Record<string, string> = { permission_denied: 'нет разрешения на геолокацию', gps_off: 'геолокация выключена', timeout: 'не удалось получить вовремя', unknown: 'нет координат' };
+const TRACK_MODE: Record<string, string> = { none: 'нет данных', base: 'место стоянки и маршрут', live: 'движение техники', on_site: 'техника на объекте (без движения)', finished: 'работа завершена' };
+const GPS_QUALITY: Record<string, string> = { jump: 'скачок', low_accuracy: 'низкая точность', mocked: 'подмена местоположения', clock: 'неверные часы' };
+
 function OrderGps({ id }: { id: string }) {
-  const q = useQuery({ queryKey: ['order-gps', id], queryFn: () => api<{ current: { mode: string }; track: { lat: number; lng: number; phase: string; recorded_at: string; accuracy_m: number | null }[] }>(`/admin/orders/${id}/tracking`) });
+  const q = useQuery({ queryKey: ['order-gps', id], queryFn: () => api<{ current: { mode: string }; track: { lat: number; lng: number; phase: string; quality?: string; recorded_at: string; accuracy_m: number | null }[]; marks?: GpsMark[] }>(`/admin/orders/${id}/tracking`) });
   if (!q.data) return q.error ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : <SkeletonRows />;
   return <>
-    <p>Режим для заказчика: <b>{q.data.current.mode}</b>. Точек трека: {q.data.track.length} (хранятся 48 часов после завершения).</p>
+    <p>Заказчик видит: <b>{TRACK_MODE[q.data.current.mode] ?? q.data.current.mode}</b>. Точек трека: {q.data.track.length} (хранятся 48 часов после завершения, при споре — до его закрытия).</p>
+    <h3>Отметки машиниста</h3>
+    <Table rows={q.data.marks ?? []} empty="Отметок нет" cols={[
+      { h: 'Отметка', c: (m) => SHIFT[m.status.slice(6)] ?? m.status },
+      { h: 'Нажата на телефоне', c: (m) => (m.device_recorded_at ? <DateTime v={m.device_recorded_at} /> : '—') },
+      { h: 'Точка', c: (m) => (m.lat != null ? `${Number(m.lat).toFixed(5)}, ${Number(m.lng).toFixed(5)}` : <span className="muted">{NO_POINT[m.location_unavailable_reason ?? 'unknown'] ?? m.location_unavailable_reason}</span>) },
+      { h: 'Точность', c: (m) => (m.point_accuracy_m != null ? `${Math.round(m.point_accuracy_m)} м` : '—') },
+      { h: 'Координаты получены', c: (m) => (m.point_recorded_at ? <DateTime v={m.point_recorded_at} /> : '—') },
+      { h: 'Дошла до сервера', c: (m) => <DateTime v={m.received_at} /> },
+    ]} />
+    <h3>Трек (последние 50 точек)</h3>
     <Table rows={q.data.track.slice(-50)} empty="Координат нет" cols={[
       { h: 'Время', c: (p) => <DateTime v={p.recorded_at} /> }, { h: 'Точка', c: (p) => `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}` },
-      { h: 'Точность', c: (p) => (p.accuracy_m ? `${Math.round(p.accuracy_m)} м` : '—') }, { h: 'Фаза', c: (p) => (p.phase === 'en_route' ? 'в пути' : 'на объекте') },
+      { h: 'Точность', c: (p) => (p.accuracy_m != null ? `${Math.round(p.accuracy_m)} м` : '—') }, { h: 'Фаза', c: (p) => (p.phase === 'en_route' ? 'в пути' : 'на объекте') },
+      { h: 'Достоверность', c: (p) => (!p.quality || p.quality === 'ok' ? 'да' : <span className="muted">{GPS_QUALITY[p.quality] ?? p.quality}</span>) },
     ]} />
+    <p className="muted">Недостоверные точки (скачок, низкая точность, подмена местоположения, неверные часы телефона) заказчику не показываются и не входят в расчёт расстояния.</p>
   </>;
 }
 

@@ -77,6 +77,12 @@ export const SETTINGS_REGISTRY = {
 
   /** Через сколько секунд без новых координат показывать «нет связи с техникой» и не показывать ETA (Р-19–21). */
   tracking_stale_sec: { schema: positiveInt, default: 180, source: 'техническое' },
+  /** GPS: точка с погрешностью больше этого значения (м) считается недостоверной — не показывается и не входит в расчёты. */
+  gps_max_accuracy_m: { schema: positiveInt, default: 100, source: 'техническое' },
+  /** GPS: скорость между соседними точками выше этой (км/ч) — скачок координат, точка считается недостоверной. */
+  gps_max_speed_kmh: { schema: positiveInt, default: 150, source: 'техническое' },
+  /** GPS: точка «из будущего» больше чем на столько секунд — неверные часы телефона, точка недостоверна. */
+  gps_max_clock_skew_sec: { schema: positiveInt, default: 300, source: 'техническое' },
   /** Сколько минут действует выданный подменный номер. */
   call_number_ttl_min: { schema: positiveInt, default: 30, source: 'техническое' },
 

@@ -33,7 +33,7 @@ describe('Этап 8: уведомления, чат, звонки, GPS, оце�
   const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
   const inOrg = (token: string, orgId: string) => ({ ...bearer(token), 'X-Org-Id': orgId });
   const phone = () => `+7916900${String(++seq).padStart(4, '0')}`;
-  const ev = (status: string) => ({ clientEventId: randomUUID(), status, recordedAt: new Date().toISOString() });
+  const ev = (status: string, at = new Date()) => ({ clientEventId: randomUUID(), status, recordedAt: at.toISOString() });
 
   interface World { orgId: string; owner: string; ownerId: string; dispatcher: string; opToken: string; opUserId: string; opMember: string }
 
@@ -75,8 +75,8 @@ describe('Этап 8: уведомления, чат, звонки, GPS, оце�
     return id;
   }
 
-  const status = (w: World, id: string, statuses: string[]) =>
-    t.http().post(`/api/v1/partner/operator/orders/${id}/status-events`).set(inOrg(w.opToken, w.orgId)).send({ events: statuses.map(ev) }).expect(200);
+  const status = (w: World, id: string, statuses: string[], at?: Date) =>
+    t.http().post(`/api/v1/partner/operator/orders/${id}/status-events`).set(inOrg(w.opToken, w.orgId)).send({ events: statuses.map((s) => ev(s, at)) }).expect(200);
 
   beforeAll(async () => {
     pool = await resetTestDatabase();
@@ -275,10 +275,10 @@ describe('Этап 8: уведомления, чат, звонки, GPS, оце�
       .send({ orderId: id, points: [{ ...north(9), recordedAt: new Date().toISOString() }] }).expect(409);
     expect(early.body.code).toBe('TRACKING_NOT_ACTIVE');
 
-    await status(w, id, ['en_route']);
+    await status(w, id, ['en_route'], new Date(Date.now() - 120_000));
     const now = Date.now();
     await t.http().post('/api/v1/partner/operator/locations').set(inOrg(w.opToken, w.orgId)).send({ orderId: id, points: [
-      { ...north(9), accuracy: 10, recordedAt: new Date(now - 60_000).toISOString() },
+      { ...north(9), accuracy: 10, recordedAt: new Date(now - 90_000).toISOString() },
       { ...north(6), accuracy: 10, recordedAt: new Date(now - 1000).toISOString() },
     ] }).expect(200);
     const live = await t.http().get(`/api/v1/client/orders/${id}/tracking`).set(bearer(c.token)).expect(200);
@@ -306,6 +306,53 @@ describe('Этап 8: уведомления, чат, звонки, GPS, оце�
 
     await status(w, id, ['finished']);
     await t.http().post('/api/v1/partner/operator/locations').set(inOrg(w.opToken, w.orgId)).send({ orderId: id, points: [{ ...SITE, recordedAt: new Date().toISOString() }] }).expect(409);
+  });
+
+  it('GPS: недостоверные точки не показываются, повтор не записывается, точки из офлайн-очереди относятся к этапу по времени записи, до «Выехал» не сохраняются', async () => {
+    const w = await partner();
+    const c = await t.login(phone(), 'client');
+    const id = await assignedOrder(w, c.token);
+    const T = Date.now();
+    const iso = (minAgo: number) => new Date(T - minAgo * 60_000).toISOString();
+    await status(w, id, ['en_route'], new Date(T - 30 * 60_000));
+    const send = (points: object[]) => t.http().post('/api/v1/partner/operator/locations').set(inOrg(w.opToken, w.orgId)).send({ orderId: id, points });
+    const batch = [
+      { ...north(9), accuracy: 10, recordedAt: iso(40) }, // раньше «Выехал» — не сохраняется (П-1)
+      { ...north(9), accuracy: 10, recordedAt: iso(20) },
+      { ...north(300), accuracy: 10, recordedAt: new Date(T - 20 * 60_000 + 10_000).toISOString() }, // скачок на 290 км за 10 с
+      { ...north(8.5), accuracy: 10, recordedAt: iso(19) },
+      { ...north(8.4), accuracy: 500, recordedAt: iso(18) }, // низкая точность
+      { ...north(8.3), accuracy: 10, mocked: true, recordedAt: iso(17) }, // подменённое местоположение
+    ];
+    expect((await send(batch).expect(200)).body.accepted).toBe(5);
+    // Повторная отправка той же пачки (ответ потерялся) — дублей нет.
+    expect((await send(batch).expect(200)).body.accepted).toBe(0);
+    const rows = (await pool.query('SELECT quality, phase FROM location_pings WHERE order_id = $1 ORDER BY recorded_at', [id])).rows;
+    expect(rows.map((r) => r.quality)).toEqual(['ok', 'jump', 'ok', 'low_accuracy', 'mocked']);
+    // Заказчик видит последнюю достоверную точку, а не скачок / подмену.
+    const live = await t.http().get(`/api/v1/client/orders/${id}/tracking`).set(bearer(c.token)).expect(200);
+    expect(live.body.position.lat).toBeCloseTo(north(8.5).lat, 5);
+    expect(live.body.traveledKm).toBeCloseTo(0.5, 1);
+
+    // «Прибыл» отмечен 10 минут назад без связи; координаты при отметке — с погрешностью и временем получения.
+    const fixAt = iso(10.1);
+    await t.http().post(`/api/v1/partner/operator/orders/${id}/status-events`).set(inOrg(w.opToken, w.orgId)).send({ events: [
+      { clientEventId: randomUUID(), status: 'arrived', recordedAt: iso(10), point: { ...SITE, accuracy: 12, recordedAt: fixAt } },
+    ] }).expect(200);
+    const mark = (await pool.query("SELECT point_accuracy_m, point_recorded_at, device_recorded_at FROM order_status_history WHERE order_id = $1 AND to_status = 'shift:arrived'", [id])).rows[0];
+    expect(mark.point_accuracy_m).toBe(12);
+    expect(new Date(mark.point_recorded_at).toISOString()).toBe(fixAt);
+    // Точки из очереди пришли после «Прибыл»: снятая до прибытия остаётся поездкой, после — работой на объекте.
+    await send([{ ...north(1), accuracy: 10, recordedAt: iso(12) }, { ...SITE, accuracy: 10, recordedAt: iso(5) }]).expect(200);
+    const late = (await pool.query('SELECT phase FROM location_pings WHERE order_id = $1 AND recorded_at >= $2 ORDER BY recorded_at', [id, iso(12)])).rows;
+    expect(late.map((r) => r.phase)).toEqual(['en_route', 'on_site']);
+    expect((await t.http().get(`/api/v1/client/orders/${id}/tracking`).set(bearer(c.token)).expect(200)).body).toEqual({ mode: 'on_site', site: { lat: SITE.lat, lng: SITE.lng } });
+
+    // После «Завершил работу» ни одна точка не принимается.
+    await status(w, id, ['in_progress', 'finished']);
+    const before = (await pool.query('SELECT count(*)::int AS n FROM location_pings WHERE order_id = $1', [id])).rows[0].n;
+    expect((await send([{ ...SITE, recordedAt: new Date().toISOString() }]).expect(409)).body.code).toBe('TRACKING_NOT_ACTIVE');
+    expect((await pool.query('SELECT count(*)::int AS n FROM location_pings WHERE order_id = $1', [id])).rows[0].n).toBe(before);
   });
 
   it('оценки: после завершения; заказчик — машиниста, исполнитель — заказчика; жалоба и скрытие администратором (В-29, В-30)', async () => {

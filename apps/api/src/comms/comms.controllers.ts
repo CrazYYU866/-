@@ -209,9 +209,14 @@ export class AdminCommsController {
   async trackingView(@CurrentAdmin() a: AuthAdmin, @Param('id', ParseUUIDPipe) id: string) {
     await this.audit.log({ adminId: a.adminId, action: 'gps.view', entity: 'order', entityId: id, ip: a.ip });
     const track = await this.core.db.execute(sql`
-      SELECT ST_Y(point::geometry) AS lat, ST_X(point::geometry) AS lng, accuracy_m, phase, recorded_at, received_at
+      SELECT ST_Y(point::geometry) AS lat, ST_X(point::geometry) AS lng, accuracy_m, phase, quality, recorded_at, received_at
       FROM location_pings WHERE order_id = ${id} ORDER BY recorded_at`);
-    return { current: await this.tracking.build(id), track: track.rows };
+    // Отметки машиниста («Выехал», «Прибыл», «Начал», «Завершил»): где и когда нажаты, точность и время получения координат.
+    const marks = await this.core.db.execute(sql`
+      SELECT to_status AS status, device_recorded_at, created_at AS received_at,
+        ST_Y(point::geometry) AS lat, ST_X(point::geometry) AS lng, point_accuracy_m, point_recorded_at, location_unavailable_reason
+      FROM order_status_history WHERE order_id = ${id} AND actor_type = 'operator' AND to_status LIKE 'shift:%' ORDER BY id`);
+    return { current: await this.tracking.build(id), track: track.rows, marks: marks.rows };
   }
 
   @Get('rating-complaints')
