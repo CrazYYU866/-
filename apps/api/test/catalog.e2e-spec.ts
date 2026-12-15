@@ -287,10 +287,13 @@ describe('Этап 4: каталог, тарифы, техника', () => {
         .send({ intervals: [{ weekday: 1, start: '08:00', end: '20:00' }, { weekday: 6, start: '09:00', end: '24:00' }] }).expect(200);
       expect(ok.body.schedule).toEqual([{ weekday: 1, start: '08:00', end: '20:00' }, { weekday: 6, start: '09:00', end: '24:00' }]);
 
-      await pool.query("INSERT INTO unit_bookings (unit_id, period) VALUES ($1, tstzrange('2026-12-01 08:00+03', '2026-12-01 12:00+03'))", [unit.id]);
-      await expect(pool.query("INSERT INTO unit_bookings (unit_id, period) VALUES ($1, tstzrange('2026-12-01 11:00+03', '2026-12-01 15:00+03'))", [unit.id]))
+      // Даты брони — всегда в будущем (раньше была зашита конкретная дата, и тест «устаревал»).
+      const day = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+      const next = new Date(Date.now() + 31 * 86_400_000).toISOString().slice(0, 10);
+      await pool.query("INSERT INTO unit_bookings (unit_id, period) VALUES ($1, tstzrange($2::date + time '08:00', $2::date + time '12:00'))", [unit.id, day]);
+      await expect(pool.query("INSERT INTO unit_bookings (unit_id, period) VALUES ($1, tstzrange($2::date + time '11:00', $2::date + time '15:00'))", [unit.id, day]))
         .rejects.toThrow(/exclusion|unit_bookings/);
-      const cal = await t.http().get(`/api/v1/partner/equipment/${unit.id}/calendar?from=2026-12-01T00:00:00%2B03:00&to=2026-12-02T00:00:00%2B03:00`).set(h).expect(200);
+      const cal = await t.http().get(`/api/v1/partner/equipment/${unit.id}/calendar?from=${day}T00:00:00%2B03:00&to=${next}T00:00:00%2B03:00`).set(h).expect(200);
       expect(cal.body.bookings).toHaveLength(1);
       const archive = await t.http().delete(`/api/v1/partner/equipment/${unit.id}`).set(h).expect(409);
       expect(archive.body.message).toMatch(/предстоящие заказы/);

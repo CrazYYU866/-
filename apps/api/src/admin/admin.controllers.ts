@@ -309,12 +309,14 @@ export class AdminAuditController {
 @UseGuards(AdminAuthGuard)
 @Controller('admin/dev/sms')
 export class AdminDevSmsController {
-  constructor(@Inject(SMS_PROVIDER) private readonly sms: SmsProvider) {}
+  constructor(@Inject(SMS_PROVIDER) private readonly sms: SmsProvider, private readonly audit: AuditService) {}
 
   @Get()
   @AdminRoles('superadmin')
-  async list() {
+  async list(@CurrentAdmin() admin: AuthAdmin) {
     if (!(this.sms instanceof DevSmsProvider)) throw new AppException(ERROR_CODES.NOT_FOUND, 'Раздел доступен только на тестовом стенде', HttpStatus.NOT_FOUND);
+    // Коды входа дают доступ к любому аккаунту приложений — каждый просмотр фиксируется (С-1).
+    await this.audit.log({ adminId: admin.adminId, action: 'dev_sms.view', entity: 'dev_sms', ip: admin.ip });
     return this.sms.recent(100);
   }
 }

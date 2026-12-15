@@ -34,7 +34,11 @@ done
 docker compose exec -T api wget -qO- http://127.0.0.1:3000/api/v1/health >/dev/null
 
 log "5/5 Демо-данные"
-docker compose exec -T api node dist/demo/seed.cli.js
+# Учётные данные демо-администраторов (случайные) — только в файл с доступом для владельца, не в журнал и не в консоль (С-1).
+CREDS="/home/$USER_NAME/DEMO-ADMINS.txt"
+( umask 077; docker compose exec -T api node dist/demo/seed.cli.js > "$CREDS.new" )
+if grep -q 'пароль' "$CREDS.new"; then mv "$CREDS.new" "$CREDS"; else cat "$CREDS.new"; rm -f "$CREDS.new"; fi
+[ -f "$CREDS" ] && chown "$USER_NAME:$USER_NAME" "$CREDS" && chmod 600 "$CREDS"
 
 DOMAIN="$(grep '^STAND_DOMAIN=' .env | cut -d= -f2)"
 cat > "/home/$USER_NAME/STAND.txt" <<TXT
@@ -42,7 +46,8 @@ cat > "/home/$USER_NAME/STAND.txt" <<TXT
   API (сообщить разработчику): https://api.$DOMAIN
   Админка:                     https://admin.$DOMAIN
   Веб-версия заказчика:        https://app.$DOMAIN
-Администратор создаётся командой из docs/IPHONE_SETUP.md (шаг 6).
+Свой администратор создаётся командой из docs/IPHONE_SETUP.md (шаг 6).
+Демо-администраторы (пароли случайные для этого стенда): cat ~/DEMO-ADMINS.txt
 TXT
 chown "$USER_NAME:$USER_NAME" "/home/$USER_NAME/STAND.txt"
 log "СТЕНД ГОТОВ"

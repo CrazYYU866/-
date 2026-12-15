@@ -11,6 +11,7 @@ if [ -z "$DOMAIN" ]; then
   DOMAIN="$(echo "$IP" | tr '.' '-').sslip.io"
 fi
 rnd() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+umask 077  # файл с секретами — только для владельца
 cat > .env <<ENV
 STAND_DOMAIN=$DOMAIN
 DB_PASSWORD=$(rnd 32)

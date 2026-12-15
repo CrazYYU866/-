@@ -125,7 +125,7 @@ docker compose ps
 ### 2.5. Демо-данные и ваш администратор
 
 ```
-docker compose exec api node dist/demo/seed.cli.js
+docker compose exec api node dist/demo/seed.cli.js   # пароли демо-администраторов — в выводе, сохраните их у себя
 docker compose exec api node dist/admin/create-admin.cli.js ваш@email.ru "Ваше Имя" "Пароль-не-короче-12-символов"
 ```
 

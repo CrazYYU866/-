@@ -164,6 +164,66 @@ describe('Этап 8: уведомления, чат, звонки, GPS, оце�
     stranger.disconnect();
   });
 
+  it('WebSocket (С-3 аудита): после выхода, блокировки сотрудника, снятия машиниста с заказа и истечения токена чат и GPS заказа больше не приходят', async () => {
+    const connect = (token: string) => new Promise<Socket>((resolve, reject) => {
+      const s = io(`http://127.0.0.1:${port}/ws`, { auth: { token }, transports: ['websocket'], forceNew: true, reconnection: false });
+      s.on('connect', () => resolve(s));
+      s.on('connect_error', reject);
+    });
+    // Сокет «слушает» чат и координаты; возвращает, сколько событий пришло и закрыл ли сервер соединение.
+    const listen = async (token: string, id: string) => {
+      const s = await connect(token);
+      expect(await s.emitWithAck('subscribe_order', { orderId: id })).toEqual({ ok: true });
+      const st = { chat: 0, closedByServer: false };
+      s.on('chat.message', () => { st.chat++; });
+      s.on('disconnect', (reason) => { if (reason === 'io server disconnect') st.closedByServer = true; });
+      return { s, st };
+    };
+    const say = async (token: string, id: string, headers: Record<string, string>, path = 'client') => {
+      await t.http().post(`/api/v1/${path}/orders/${id}/chat`).set(headers).send({ body: 'проверка' }).expect(201);
+      await new Promise((r) => setTimeout(r, 300));
+    };
+    const w = await partner();
+    const c = await t.login(phone(), 'client');
+    const id = await assignedOrder(w, c.token);
+
+    // 1. Блокировка машиниста-сотрудника: события перестают приходить сразу, HTTP-доступ к чату закрыт.
+    const op = await listen(w.opToken, id);
+    await say(c.token, id, bearer(c.token));
+    expect(op.st.chat).toBe(1);
+    await t.http().post(`/api/v1/partner/members/${w.opMember}/block`).set(inOrg(w.owner, w.orgId)).expect(201);
+    await say(c.token, id, bearer(c.token));
+    expect(op.st.chat).toBe(1);
+    await t.http().get(`/api/v1/partner/operator/orders/${id}/chat`).set(inOrg(w.opToken, w.orgId)).expect((r) => expect(r.status).toBeGreaterThanOrEqual(403));
+    op.s.disconnect();
+    await t.http().post(`/api/v1/partner/members/${w.opMember}/unblock`).set(inOrg(w.owner, w.orgId)).expect(201);
+
+    // 2. Снятие машиниста с заказа (отказ от смены): переписка заказа ему больше не приходит.
+    const op2 = await listen(w.opToken, id);
+    await t.http().post(`/api/v1/partner/operator/orders/${id}/decline`).set(inOrg(w.opToken, w.orgId)).send({ reason: 'заболел' }).expect(204);
+    await say(c.token, id, bearer(c.token));
+    expect(op2.st.chat).toBe(0);
+    op2.s.disconnect();
+
+    // 3. Выход из аккаунта: соединение закрывается сервером при первом же событии, сообщение не доставляется.
+    const cust = await listen(c.token, id);
+    await t.http().post('/api/v1/auth/logout').set(bearer(c.token)).expect(204);
+    await say(w.dispatcher, id, inOrg(w.dispatcher, w.orgId), 'partner');
+    expect(cust.st.chat).toBe(0);
+    expect(cust.st.closedByServer).toBe(true);
+
+    // 4. Истечение токена доступа: соединение закрывается сервером само.
+    await pool.query(`INSERT INTO platform_settings (key, value) VALUES ('access_token_ttl_sec', '2') ON CONFLICT (key) DO UPDATE SET value = '2'`);
+    try {
+      const short = await t.login(phone(), 'client');
+      const s = await connect(short.token);
+      const closed = await new Promise<string>((r) => s.on('disconnect', r));
+      expect(closed).toBe('io server disconnect');
+    } finally {
+      await pool.query(`DELETE FROM platform_settings WHERE key = 'access_token_ttl_sec'`);
+    }
+  });
+
   it('несколько экземпляров сервера: событие, отправленное через один, доходит до клиента, подключённого к другому', async () => {
     const second = await createApp();
     await second.listen(0);

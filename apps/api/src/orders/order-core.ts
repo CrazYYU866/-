@@ -188,13 +188,16 @@ export class OrderCore {
     const order = await this.get(orderId);
     const customer = order.customer_id === userId;
     const ops = await this.operatorsOf(orderId);
-    const operator = ops.includes(userId);
+    let operator = false;
     let staffRole: 'owner' | 'manager' | 'dispatcher' | null = null;
     if (order.partner_org_id) {
-      const res = await this.db.execute<{ role: 'owner' | 'manager' | 'dispatcher' }>(sql`
-        SELECT role FROM organization_members WHERE org_id = ${order.partner_org_id} AND user_id = ${userId} AND status = 'active'
-          AND role IN ('owner', 'manager', 'dispatcher')`);
-      staffRole = res.rows[0]?.role ?? null;
+      // Доступ сотрудника — только при активном членстве в компании-исполнителе: заблокированный или
+      // отвязанный сотрудник теряет доступ к чату и GPS сразу, даже если ещё числится на смене.
+      const res = await this.db.execute<{ role: string }>(sql`
+        SELECT role FROM organization_members WHERE org_id = ${order.partner_org_id} AND user_id = ${userId} AND status = 'active'`);
+      const role = res.rows[0]?.role;
+      operator = role !== undefined && ops.includes(userId);
+      staffRole = role === 'owner' || role === 'manager' || role === 'dispatcher' ? role : null;
     }
     return { order, customer, operator, staffRole };
   }

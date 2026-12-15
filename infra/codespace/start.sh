@@ -48,7 +48,10 @@ set +a
 
 echo "▶ Миграции и демо-данные"
 for i in 1 2 3 4 5; do node apps/api/dist/database/migrate.cli.js && break; [ "$i" = 5 ] && exit 1; sleep 5; done
-node apps/api/dist/demo/seed.cli.js >/dev/null
+# Пароли демо-администраторов случайные для этого Codespace (С-1); хранятся только в файле владельца.
+CREDS="$DATA/DEMO-ADMINS.txt"
+( umask 077; node apps/api/dist/demo/seed.cli.js > "$DATA/seed.out" )
+grep -q 'пароль' "$DATA/seed.out" && mv "$DATA/seed.out" "$CREDS" || rm -f "$DATA/seed.out"
 
 echo "▶ Запуск API, админки и веб-версии"
 pkill -f "apps/api/dist/main.js" 2>/dev/null || true
@@ -66,11 +69,11 @@ if [ -n "${CODESPACE_NAME:-}" ]; then
     || echo "⚠ Сделайте порты 3000, 5173 и 8090 публичными вручную: вкладка PORTS → правый клик → Port Visibility → Public"
 fi
 
+umask 077
 cat > "$DATA/DEMO.txt" <<TXT
 ════════════════ Демо «Ковш на Час» запущено ════════════════
 Админка:              $(url 5173)
-  вход: admin@demo.kovsh / Demo-Kovsh-2026!
-  2FA:  ключ KOVSHDEMOKOVSHDEMO2026AB (добавить в аутентификатор вручную, «по времени»)
+  вход и ключ 2FA: cat ~/.kovsh-demo/DEMO-ADMINS.txt (случайные для этого Codespace)
   коды входа в приложения: Система → Тестовые SMS
 Веб-версия заказчика: $(url 8090)
 API (для приложений): $(url 3000)
@@ -85,3 +88,4 @@ API (для приложений): $(url 3000)
 ═════════════════════════════════════════════════════════════
 TXT
 cat "$DATA/DEMO.txt"
+[ -f "$CREDS" ] && cat "$CREDS"

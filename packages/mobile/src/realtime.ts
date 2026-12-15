@@ -1,21 +1,42 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { API_URL, auth } from './api';
+import { API_URL, auth, refresh } from './api';
 
 let socket: Socket | null = null;
-let socketToken: string | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Одно соединение на приложение; при смене токена — переподключение. */
+/**
+ * Одно соединение на сессию. Токен берётся при каждом подключении, поэтому после его обновления
+ * переподключение идёт уже со свежим. Сервер закрывает соединение при истечении токена, выходе
+ * или блокировке — тогда обновляем токен и подключаемся снова; после выхода соединение закрывается.
+ */
 function getSocket(): Socket | null {
-  const token = auth.current?.accessToken ?? null;
-  if (!token) return null;
-  if (socket && socketToken === token) return socket;
-  socket?.disconnect();
-  socketToken = token;
-  socket = io(`${API_URL}/ws`, { auth: { token }, transports: ['websocket'], reconnection: true });
-  return socket;
+  if (!auth.current?.accessToken) return null;
+  if (socket) return socket;
+  const s = io(`${API_URL}/ws`, {
+    auth: (cb) => cb({ token: auth.current?.accessToken ?? '' }),
+    transports: ['websocket'],
+    reconnection: true,
+  });
+  const reconnect = () => {
+    if (retryTimer || socket !== s) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void refresh().then((ok) => { if (ok && socket === s && !s.connected) s.connect(); });
+    }, 2000);
+  };
+  s.on('disconnect', (reason) => { if (reason === 'io server disconnect') reconnect(); });
+  s.on('connect_error', () => { if (!s.active) reconnect(); });
+  socket = s;
+  return s;
 }
+
+auth.subscribe((session) => {
+  if (session || !socket) return;
+  socket.disconnect();
+  socket = null;
+});
 
 /** События по заказу (статус, чат, координаты) — обновляем экран сразу, без ожидания опроса. */
 export function useOrderRealtime(orderId: string | undefined) {

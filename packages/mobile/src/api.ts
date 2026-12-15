@@ -63,7 +63,8 @@ export const auth = {
   },
 };
 
-async function refresh(): Promise<boolean> {
+/** Обновить access-токен по refresh-токену (используется и соединением реального времени). */
+export async function refresh(): Promise<boolean> {
   if (!session) return false;
   refreshing ??= (async () => {
     try {

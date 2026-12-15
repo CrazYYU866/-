@@ -1,11 +1,12 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { authenticator } from 'otplib';
 import { AdminAuthService } from '../admin/admin-auth.service';
 import { AppModule } from '../app.module';
 import { FieldCipher } from '../common/crypto/field-cipher';
+import { hashPassword, verifyPassword } from '../common/crypto/password';
 import { DB, type Database } from '../database/database.module';
 import { FilesService } from '../files/files.service';
 import { JobsService } from '../jobs/jobs.service';
@@ -26,8 +27,17 @@ import { UsersService } from '../users/users.service';
  * ДЕМО-ДАННЫЕ для показа (не для production): администраторы, компании, техника, машинисты, заказы в разных статусах.
  * Приблизительные границы регионов и тариф доставки 100 ₽/км (пример из ТЗ) — только для демонстрации, помечены «ДЕМО».
  */
-const DEMO_PASSWORD = 'Demo-Kovsh-2026!';
-const DEMO_TOTP = 'KOVSHDEMOKOVSHDEMO2026AB';
+/**
+ * Учётные данные демо-администраторов создаются случайными при каждой загрузке (С-1 аудита безопасности).
+ * Прежние значения были опубликованы в документации — если они где-то ещё действуют, при запуске заменяются.
+ */
+const PUBLISHED_PASSWORD = 'Demo-Kovsh-2026!';
+const PUBLISHED_TOTP = 'KOVSHDEMOKOVSHDEMO2026AB';
+const DEMO_ADMINS = [
+  ['admin@demo.kovsh', 'Анна Главная', 'superadmin'], ['support@demo.kovsh', 'Олег Поддержкин', 'support'],
+  ['finance@demo.kovsh', 'Мария Финансова', 'finance'], ['moderator@demo.kovsh', 'Павел Проверкин', 'moderator'],
+] as const;
+const newPassword = () => randomBytes(15).toString('base64url');
 const PDF = Buffer.from('%PDF-1.4\n% demo document\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
 
 const mskDate = (days: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(new Date(Date.now() + days * 86_400_000));
@@ -52,22 +62,34 @@ async function main(): Promise<void> {
   const ratings = app.get(RatingsService);
   const q = <T extends Record<string, unknown>>(s: ReturnType<typeof sql>) => db.execute<T>(s).then((r) => r.rows);
 
-  const exists = await q<{ id: string }>(sql`SELECT id FROM admin_users WHERE email = 'admin@demo.kovsh'`);
-  if (exists[0]) {
-    console.log('Демо-данные уже загружены.');
+  const rotate = process.argv.includes('--rotate-admins');
+  const existing = await q<{ id: string; email: string; password_hash: string; totp_secret_enc: string | null }>(
+    sql`SELECT id, email, password_hash, totp_secret_enc FROM admin_users WHERE email LIKE '%@demo.kovsh'`);
+  if (existing.length) {
+    // Повторный запуск: данные не трогаем, но опубликованные учётные данные аннулируем.
+    let published = false;
+    for (const a of existing) {
+      if (await verifyPassword(PUBLISHED_PASSWORD, a.password_hash)) published = true;
+      if (a.totp_secret_enc && cipher.decrypt(a.totp_secret_enc) === PUBLISHED_TOTP) published = true;
+    }
+    if (published || rotate) {
+      const creds = await issueAdminCredentials(db, cipher, existing.map((a) => a.id));
+      console.log(published ? 'Найдены опубликованные учётные данные демо-администраторов — заменены на новые, их сессии завершены.' : 'Учётные данные демо-администраторов заменены.');
+      printAdmins(creds);
+    } else {
+      console.log('Демо-данные уже загружены. Учётные данные администраторов не менялись (новые: --rotate-admins).');
+    }
     await app.close();
     return;
   }
 
-  // ── Администраторы (2FA обязательна — С-9; общий демо-ключ) ──────────────
+  // ── Администраторы (2FA обязательна — С-9; пароли и ключ — случайные) ────
   const adminAuth = app.get(AdminAuthService);
-  for (const [email, fullName, role] of [
-    ['admin@demo.kovsh', 'Анна Главная', 'superadmin'], ['support@demo.kovsh', 'Олег Поддержкин', 'support'],
-    ['finance@demo.kovsh', 'Мария Финансова', 'finance'], ['moderator@demo.kovsh', 'Павел Проверкин', 'moderator'],
-  ] as const) {
-    const a = await adminAuth.createAdmin({ email, fullName, role, password: DEMO_PASSWORD }, null);
-    await db.execute(sql`UPDATE admin_users SET totp_secret_enc = ${cipher.encrypt(DEMO_TOTP)}, totp_enabled = true WHERE id = ${a.id}`);
+  const adminIds: string[] = [];
+  for (const [email, fullName, role] of DEMO_ADMINS) {
+    adminIds.push((await adminAuth.createAdmin({ email, fullName, role, password: newPassword() }, null)).id);
   }
+  const adminCreds = await issueAdminCredentials(db, cipher, adminIds);
 
   // ── ДЕМО-границы и ДЕМО-тариф доставки ──────────────────────────────────
   const regions = Object.fromEntries((await q<{ id: string; code: string }>(sql`SELECT id, code FROM regions`)).map((r) => [r.code, r.id]));
@@ -232,15 +254,9 @@ async function main(): Promise<void> {
   console.log(`
 ════════════════════════════════════════════════════════════
  ДЕМО-ДАННЫЕ ЗАГРУЖЕНЫ (не для production)
-════════════════════════════════════════════════════════════
- Админка (пароль у всех: ${DEMO_PASSWORD})
-   admin@demo.kovsh — суперадминистратор
-   support@demo.kovsh — поддержка
-   finance@demo.kovsh — финансист
-   moderator@demo.kovsh — модератор
- 2FA: ключ ${DEMO_TOTP} — добавьте в приложение-аутентификатор
-      (текущий код: ${authenticator.generate(DEMO_TOTP)})
-
+════════════════════════════════════════════════════════════`);
+  printAdmins(adminCreds);
+  console.log(`
  Приложения (вход по SMS; в тестовом режиме код пишется в лог сервера)
    +7 900 000-01-01  владелец ООО «СтройТехПарк»
    +7 900 000-01-02  диспетчер ООО «СтройТехПарк»
@@ -252,6 +268,32 @@ async function main(): Promise<void> {
    +7 900 000-06-01  заказчик, руководитель ООО «ГородСтрой»
 ════════════════════════════════════════════════════════════`);
   await app.close();
+}
+
+interface AdminCreds { totp: string; admins: { email: string; role: string; password: string }[] }
+
+/** Новые случайные пароли и общий ключ 2FA; прежние сессии и счётчики неудачных входов сбрасываются. */
+async function issueAdminCredentials(db: Database, cipher: FieldCipher, ids: string[]): Promise<AdminCreds> {
+  const totp = authenticator.generateSecret(20);
+  const admins: AdminCreds['admins'] = [];
+  for (const id of ids) {
+    const password = newPassword();
+    const rows = await db.execute<{ email: string; role: string }>(sql`
+      UPDATE admin_users SET password_hash = ${await hashPassword(password)}, totp_secret_enc = ${cipher.encrypt(totp)}, totp_enabled = true,
+        failed_logins = 0, locked_until = NULL
+      WHERE id = ${id} RETURNING email, role`);
+    await db.execute(sql`UPDATE admin_sessions SET revoked_at = now() WHERE admin_id = ${id} AND revoked_at IS NULL`);
+    const r = rows.rows[0];
+    if (r) admins.push({ email: r.email, role: r.role, password });
+  }
+  return { totp, admins };
+}
+
+function printAdmins(c: AdminCreds): void {
+  console.log(` Админка — учётные данные этого стенда (храните в секрете, в чат не отправляйте):`);
+  for (const a of c.admins) console.log(`   ${a.email.padEnd(22)} ${a.role.padEnd(11)} пароль ${a.password}`);
+  console.log(` 2FA (общий ключ демо-администраторов): ${c.totp}
+      добавьте в приложение-аутентификатор вручную, тип «по времени»`);
 }
 
 main().catch((e: unknown) => {
