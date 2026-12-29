@@ -29,14 +29,15 @@ describe('Этап 5: расчёт стоимости', () => {
   let seq = 0;
   const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-  async function unit(at: { lat: number; lng: number }, extra: { attrs?: Record<string, unknown>; radius?: number; beyond?: boolean } = {}) {
+  /** Мини-экскаватор; по умолчанию перевозится (способ вида по умолчанию, решение 10). */
+  async function unit(at: { lat: number; lng: number }, extra: { attrs?: Record<string, unknown>; radius?: number; beyond?: boolean; method?: 'self' | 'transported' } = {}) {
     seq++;
     const res = await pool.query(
       `INSERT INTO equipment_units (org_id, category_id, brand, model, year, attributes, base_point, base_address, work_radius_km,
-         allow_beyond_radius, is_online, verification_status, created_by)
+         allow_beyond_radius, is_online, verification_status, created_by, delivery_method)
        VALUES ($1, $2, 'JCB', 'X', 2020, $3, ST_SetSRID(ST_MakePoint($4, $5), 4326)::geography, 'База', $6, $7, true, 'approved',
-         (SELECT created_by FROM organizations WHERE id = $1)) RETURNING id`,
-      [orgId, catId, JSON.stringify(extra.attrs ?? { operating_weight: 3, undercarriage: 'Гусеничная' }), at.lng, at.lat, extra.radius ?? 100, extra.beyond ?? false],
+         (SELECT created_by FROM organizations WHERE id = $1), $8) RETURNING id`,
+      [orgId, catId, JSON.stringify(extra.attrs ?? { operating_weight: 3, undercarriage: 'Гусеничная' }), at.lng, at.lat, extra.radius ?? 100, extra.beyond ?? false, extra.method ?? 'transported'],
     );
     return res.rows[0].id as string;
   }
@@ -72,15 +73,16 @@ describe('Этап 5: расчёт стоимости', () => {
     await pool.end();
   });
 
-  it('аренда = часы × тариф, доставка = км (до 0,1) × 2 × тариф за км, итог — целые рубли; первый платёж: физлицо 100%, юрлицо 50%', async () => {
+  it('работа = часы × тариф, подача = 1 ч × тариф, доставка тралом = км (до 0,1) × 2 × тариф за км, итог — целые рубли; первый платёж: физлицо 100%, юрлицо 50%', async () => {
     const base = north(10);
     await unit(base);
     const res = await quote({}).expect(201);
     const km10 = expectedKmTenths(base);
     const delivery = Math.round((km10 * 2 * 10000) / 10);
-    const total = Math.round((8 * 250000 + delivery) / 100) * 100;
+    const total = Math.round((8 * 250000 + 250000 + delivery) / 100) * 100;
     expect(res.body).toMatchObject({
       urgency: 'scheduled', totalHours: 8, hourPriceKopecks: 250000, kmPriceKopecks: 10000, deliveryKm: km10 / 10,
+      deliveryMethod: 'transported', deliveryHours: 1, deliveryHourKopecks: 250000, minWorkHours: 4,
       rentKopecks: 2_000_000, deliveryKopecks: delivery, totalKopecks: total, prepaymentKopecks: total, legalFirstPaymentKopecks: Math.round(total / 2 / 100) * 100,
       region: { name: 'Москва' },
     });
@@ -130,15 +132,15 @@ describe('Этап 5: расчёт стоимости', () => {
     expect(res.body.deliveryKm).toBe(expectedKmTenths(north(60)) / 10);
   });
 
-  it('многодневный заказ: дни и часы выбирает заказчик (Л-1), день длиннее 11 ч делится на смены (К-3)', async () => {
+  it('многодневный заказ: дни и часы выбирает заказчик (Л-1), день длиннее 10 ч делится на смены от максимума (Т-5)', async () => {
     await unit(north(10));
     const res = await quote({ days: [{ date: mskDate(3), startTime: '06:00', hours: 15 }, { date: mskDate(4), startTime: '08:00', hours: 8 }] }).expect(201);
     expect(res.body.totalHours).toBe(23);
-    expect(res.body.shifts.map((s: { hours: number }) => s.hours)).toEqual([11, 4, 8]);
+    expect(res.body.shifts.map((s: { hours: number }) => s.hours)).toEqual([10, 5, 8]);
     expect(res.body.rentKopecks).toBe(23 * 250000);
   });
 
-  it('многодневный заказ: минимум 8 часов в каждый день, однодневный — 4 часа (М-1, С-19)', async () => {
+  it('многодневный заказ: минимум 8 часов в каждый день, однодневный мини-экскаватор — 4 часа (Т-3)', async () => {
     await unit(north(10));
     const short = await quote({ days: [{ date: mskDate(3), startTime: '08:00', hours: 8 }, { date: mskDate(4), startTime: '08:00', hours: 6 }] }).expect(400);
     expect(short.body.message).toMatch(/каждый день — не меньше 8/);
@@ -162,7 +164,8 @@ describe('Этап 5: расчёт стоимости', () => {
     const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(soon);
     expect((await quote({ days: [{ date, startTime: hhmm, hours: 4 }] }).expect(400)).body.code).toBe('INVALID_SCHEDULE');
     expect((await quote({ days: [{ date: mskDate(32), startTime: '08:00', hours: 8 }] }).expect(400)).body.code).toBe('INVALID_SCHEDULE');
-    expect((await quote({ days: [{ date: mskDate(2), startTime: '08:00', hours: 3 }] }).expect(400)).body.code).toBe('INVALID_SCHEDULE');
+    const short = await quote({ days: [{ date: mskDate(2), startTime: '08:00', hours: 3 }] }).expect(422);
+    expect(short.body).toMatchObject({ code: 'BELOW_MIN_HOURS', message: 'Минимальная продолжительность аренды этой техники — 4 ч', details: { minHours: 4 } });
     expect((await quote({ days: [{ date: mskDate(2), startTime: '08:00', hours: 4 }, { date: mskDate(2), startTime: '14:00', hours: 4 }] }).expect(400)).body.code).toBe('INVALID_SCHEDULE');
   });
 
@@ -180,8 +183,14 @@ describe('Этап 5: расчёт стоимости', () => {
   });
 
   it('нет тарифа доставки или адрес вне региона — расчёт не выдумывается', async () => {
-    const crane = (await pool.query("SELECT id FROM equipment_categories WHERE slug = 'crane_upto_25'")).rows[0].id;
-    const noTariff = await quote({ categoryId: crane }).expect(422);
+    // Перевозимый гусеничный экскаватор без тарифа за км не участвует; заказчик видит, что не задан тариф доставки.
+    const crawler = (await pool.query("SELECT id FROM equipment_categories WHERE slug = 'crawler_excavator'")).rows[0].id;
+    await pool.query(
+      `INSERT INTO equipment_units (org_id, category_id, brand, model, year, attributes, base_point, base_address, work_radius_km,
+         is_online, verification_status, created_by, delivery_method)
+       VALUES ($1, $2, 'CAT', '320', 2020, '{"operating_weight": 20}', ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography, 'База', 100, true, 'approved',
+         (SELECT created_by FROM organizations WHERE id = $1), 'transported')`, [orgId, crawler, north(10).lng, north(10).lat]);
+    const noTariff = await quote({ categoryId: crawler }).expect(422);
     expect(noTariff.body).toMatchObject({ code: 'TARIFF_NOT_FOUND', details: { missing: ['delivery_km'] } });
     const outside = await quote({ site: { lat: 59.93, lng: 30.31, address: 'Санкт-Петербург' } }).expect(404);
     expect(outside.body.code).toBe('REGION_NOT_FOUND');

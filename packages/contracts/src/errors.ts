@@ -54,6 +54,10 @@ export const ERROR_CODES = {
   QUOTE_EXPIRED: 'QUOTE_EXPIRED',
   OFFER_EXPIRED: 'OFFER_EXPIRED',
   OFFER_UNAVAILABLE: 'OFFER_UNAVAILABLE',
+  /** Техника снята с линии или на повторной модерации — принять предложение нельзя (Т-2.2). */
+  UNIT_NOT_AVAILABLE: 'UNIT_NOT_AVAILABLE',
+  /** Выбрано меньше минимальной продолжительности аренды техники (Т-3). */
+  BELOW_MIN_HOURS: 'BELOW_MIN_HOURS',
   OPERATOR_BUSY: 'OPERATOR_BUSY',
   OPERATOR_NOT_ELIGIBLE: 'OPERATOR_NOT_ELIGIBLE',
   ORDER_STATUS_CONFLICT: 'ORDER_STATUS_CONFLICT',

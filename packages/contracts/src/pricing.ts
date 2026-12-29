@@ -40,9 +40,21 @@ export interface QuoteResponse {
   totalHours: number;
   shifts: QuoteShift[];
   hourPriceKopecks: number;
-  kmPriceKopecks: number;
+  /** Тариф за км — только у перевозимой техники (решение 10, Т-1); у техники своим ходом — null. */
+  kmPriceKopecks: number | null;
+  /** Км доставки тралом (в одну сторону); своим ходом — 0. */
   deliveryKm: number;
+  /** Способ доставки ближайшей подходящей единицы — фиксируется в заказе (Т-4, Т-12). */
+  deliveryMethod: 'self' | 'transported';
+  /** Часы подачи — один раз на заказ (Т-1). */
+  deliveryHours: number;
+  /** Подача = часы подачи × почасовой тариф. */
+  deliveryHourKopecks: number;
+  /** Минимум часов работы, по которому принят расчёт (Т-3). */
+  minWorkHours: number;
+  /** Работа = часы работы × почасовой тариф. */
   rentKopecks: number;
+  /** Доставка тралом = км × 2 × тариф за км; своим ходом — 0. */
   deliveryKopecks: number;
   /** Полная стоимость (база комиссии). */
   totalKopecks: number;

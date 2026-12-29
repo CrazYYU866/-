@@ -6,6 +6,7 @@ import { ROUTING, type RoutingProvider } from '../geo/routing.provider';
 import type { OrgContext } from '../organizations/org-context.guard';
 import { SettingsService } from '../settings/settings.service';
 import { MatchingService } from './matching.service';
+import { partnerDeliveryKopecks } from './pricing-snapshot';
 import { OrderCore, type OrderRow, type ShiftRow, type Tx } from './order-core';
 
 export interface AvailableOperator {
@@ -267,7 +268,9 @@ export class AssignmentService implements OnModuleInit {
     const res = await this.core.db.execute<{ id: string; brand: string; model: string; reg_number: string | null }>(sql`
       SELECT u.id, u.brand, u.model, u.reg_number FROM equipment_units u
       WHERE u.org_id = ${org.orgId} AND u.category_id = ${order.category_id} AND u.id <> ${order.equipment_unit_id}
-        AND u.verification_status = 'approved' AND u.archived_at IS NULL ORDER BY u.brand, u.model`);
+        AND u.verification_status = 'approved' AND u.archived_at IS NULL
+        ${order.delivery_method ? sql`AND u.delivery_method = ${order.delivery_method}` : sql``}
+      ORDER BY u.brand, u.model`);
     return res.rows;
   }
 
@@ -292,16 +295,20 @@ export class AssignmentService implements OnModuleInit {
       });
       const ok = await tx.execute<{ id: string }>(sql`
         SELECT id FROM equipment_units WHERE id = ${unitId} AND org_id = ${org.orgId} AND category_id = ${order.category_id}
-          AND verification_status = 'approved' AND archived_at IS NULL ${sql.join(reqs.map((c) => sql` AND ${c}`), sql``)}`);
+          AND verification_status = 'approved' AND archived_at IS NULL
+          ${order.delivery_method ? sql`AND delivery_method = ${order.delivery_method}` : sql``}
+          ${sql.join(reqs.map((c) => sql` AND ${c}`), sql``)}
+        FOR SHARE`);
       if (!ok.rows[0]) throw new AppException(ERROR_CODES.VALIDATION_FAILED, 'Эта техника не подходит для заказа', HttpStatus.BAD_REQUEST);
 
       await tx.execute(sql`UPDATE unit_bookings SET status = 'released' WHERE order_id = ${orderId} AND status = 'active'`);
       const shifts = await this.core.shifts(orderId, tx);
       if (!(await this.matching.tryBook(tx, unitId, orderId, shifts))) throw conflict(ERROR_CODES.OFFER_UNAVAILABLE, 'Эта техника занята на время заказа');
       const kmTenths = Math.round(route.distanceMeters / 100);
-      const delivery = Math.round((kmTenths * 2 * Number(order.km_price_kopecks)) / 10);
+      // Замена — только единицей того же способа доставки (Т-4); своим ходом доставка исполнителя 0 (Т-7).
+      const delivery = partnerDeliveryKopecks(order, kmTenths);
       await tx.execute(sql`
-        UPDATE orders SET equipment_unit_id = ${unitId}, partner_delivery_km = ${kmTenths / 10}, partner_delivery_kopecks = ${delivery}, version = version + 1
+        UPDATE orders SET equipment_unit_id = ${unitId}, partner_delivery_km = ${order.delivery_method === 'self' ? 0 : kmTenths / 10}, partner_delivery_kopecks = ${delivery}, version = version + 1
         WHERE id = ${orderId}`);
       await this.core.assignmentLog(tx, { orderId, orgId: org.orgId, unitId, kind: 'unit_replaced', actorId: actorUserId });
       await tx.execute(sql`

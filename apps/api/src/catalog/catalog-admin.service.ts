@@ -1,3 +1,5 @@
+import { JobsService } from '../jobs/jobs.service';
+import { revokeUnitOffers } from '../orders/offer-revoke';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import {
   ERROR_CODES,
@@ -38,6 +40,7 @@ export class CatalogAdminService {
     @Inject(DB) private readonly db: Database,
     private readonly catalog: CatalogService,
     private readonly audit: AuditService,
+    private readonly jobs: JobsService,
   ) {}
 
   // ── Категории ───────────────────────────────────────────────────────────────
@@ -49,6 +52,8 @@ export class CatalogAdminService {
           parentId: dto.parentId ?? null, slug: dto.slug, name: dto.name, description: dto.description ?? null,
           imageFileId: dto.imageFileId ?? null, yearRequired: dto.yearRequired, visibleToCustomers: dto.visibleToCustomers,
           visibleToPartners: dto.visibleToPartners, sort: dto.sort,
+          defaultDeliveryMethod: dto.defaultDeliveryMethod, minHoursSelf: dto.minHoursSelf,
+          minHoursTransported: dto.minHoursTransported, deliveryHours: dto.deliveryHours,
         }).returning();
         if (!row) throw new Error('Категория не создана');
         await this.audit.log({ adminId: admin.adminId, action: 'catalog.category.create', entity: 'category', entityId: row.id, after: row, ip: admin.ip }, tx);
@@ -84,11 +89,12 @@ export class CatalogAdminService {
     return this.db.transaction(async (tx) => {
       const [row] = await tx.update(equipmentCategories).set({ archivedAt: archived ? new Date() : null }).where(eq(equipmentCategories.id, id)).returning();
       if (archived) {
-        // Техника архивной категории снимается с линии.
-        await tx.execute(sql`
-          UPDATE equipment_units SET is_online = false WHERE is_online AND category_id IN (
+        // Техника архивной категории снимается с линии; её открытые предложения закрываются (Т-2.2).
+        const sub = sql`category_id IN (
             WITH RECURSIVE sub AS (SELECT id FROM equipment_categories WHERE id = ${id}
-              UNION ALL SELECT c.id FROM equipment_categories c JOIN sub ON c.parent_id = sub.id) SELECT id FROM sub)`);
+              UNION ALL SELECT c.id FROM equipment_categories c JOIN sub ON c.parent_id = sub.id) SELECT id FROM sub)`;
+        await tx.execute(sql`UPDATE equipment_units SET is_online = false WHERE is_online AND ${sub}`);
+        await revokeUnitOffers(tx, this.jobs, sub, 'Категория техники в архиве');
       }
       await this.audit.log({ adminId: admin.adminId, action: archived ? 'catalog.category.archive' : 'catalog.category.unarchive', entity: 'category', entityId: id, before: { archivedAt: before.archivedAt }, after: { archivedAt: row?.archivedAt ?? null }, ip: admin.ip }, tx);
       return row;

@@ -163,7 +163,7 @@ describe('Н-27…Н-30: организации заказчиков, автов
     expect(Number(o.commission_kopecks)).toBe(Math.round(full * 0.12));
   });
 
-  it('продление идущей смены сверх 11 часов: та же смена и тот же машинист, новая смена не создаётся (К-4; в отличие от К-3)', async () => {
+  it('продление сверх 10 ч работы машиниста (решение 10, Т-6; заменяет К-4): без второго машиниста — только доступная часть, подтверждается отдельно', async () => {
     const p = await partner();
     const c = await t.login(phone(), 'client');
     const id = await clientOrder(c.token);
@@ -174,13 +174,16 @@ describe('Н-27…Н-30: организации заказчиков, автов
     const before = await pool.query('SELECT id, operator_user_id, hours FROM order_shifts WHERE order_id = $1', [id]);
     expect(before.rows).toHaveLength(1);
     const ext = await t.http().post(`/api/v1/partner/operator/orders/${id}/extensions`).set(inOrg(p.opToken, p.orgId)).send({ hours: 5 }).expect(201);
+    expect(ext.body).toMatchObject({ status: 'awaiting_operator', firstHours: 2, secondHours: 3 });
+    // Пока второй машинист не назначен, полное продление подтвердить нельзя.
+    await t.http().post(`/api/v1/client/orders/${id}/extensions/${ext.body.id}/approve`).set(bearer(c.token)).expect(409);
+    await t.http().post(`/api/v1/partner/orders/${id}/extensions/${ext.body.id}/no-operator`).set(inOrg(p.owner, p.orgId)).expect(204);
     await t.http().post(`/api/v1/client/orders/${id}/extensions/${ext.body.id}/approve`).set(bearer(c.token)).expect(204);
     const after = await pool.query('SELECT id, operator_user_id, hours FROM order_shifts WHERE order_id = $1', [id]);
     expect(after.rows).toHaveLength(1);
     expect(after.rows[0].id).toBe(before.rows[0].id);
     expect(after.rows[0].operator_user_id).toBe(before.rows[0].operator_user_id);
-    expect(after.rows[0].hours).toBe(before.rows[0].hours + 5);
-    expect(after.rows[0].hours).toBeGreaterThan(11);
+    expect(after.rows[0].hours).toBe(10);
   });
 
   it('продление не оплачено — после завершения долг (Н-28, К-9)', async () => {

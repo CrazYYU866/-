@@ -28,9 +28,11 @@ export const SETTINGS_REGISTRY = {
   matching_weight_load: { schema: percent, default: 15, source: 'К-6' },
 
   // Смены и время
-  min_order_hours: { schema: positiveInt, default: 4, source: 'В 3.2, С-19' },
-  min_multiday_day_hours: { schema: positiveInt, default: 8, source: 'М-1, С-19' },
-  max_shift_hours: { schema: positiveInt, default: 11, source: 'В 3.3' },
+  // Минимум однодневного заказа и часы подачи задаются у вида техники (решение 10, Т-3, Т-8);
+  // прежняя общая настройка min_order_hours больше не используется.
+  min_multiday_day_hours: { schema: positiveInt, default: 8, source: 'М-1, С-19, решение 10 (Т-3)' },
+  // Максимум фактической работы одного машиниста за смену, включая продление (решение 10, Т-5, Т-6).
+  max_shift_hours: { schema: positiveInt, default: 10, source: 'решение 10 (Т-5), было 11 — В 3.3' },
   order_hour_step: { schema: positiveInt, default: 1, source: 'В 3.4' },
 
   // Оплата

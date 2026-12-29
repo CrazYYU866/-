@@ -9,6 +9,7 @@ import { sql } from 'drizzle-orm';
 import { AppException } from '../common/app-exception';
 import { SettingsService } from '../settings/settings.service';
 import { MatchingService } from './matching.service';
+import { ExtensionService, type ExtensionRow } from './extension.service';
 import { OrderCore, type OrderRow } from './order-core';
 
 const BEFORE_PAYMENT: OrderStatus[] = ['searching', 'offered', 'awaiting_prepayment'];
@@ -23,6 +24,7 @@ export class OrdersService implements OnModuleInit {
     private readonly settlement: SettlementService,
     @Inject(SMS_PROVIDER) private readonly sms: SmsProvider,
     private readonly promo: PromoService,
+    private readonly extensionsSvc: ExtensionService,
   ) {}
 
   onModuleInit(): void {
@@ -63,11 +65,11 @@ export class OrdersService implements OnModuleInit {
         INSERT INTO orders (customer_id, quote_id, category_id, region_id, site_point, site_address, site_comment, requirements, urgency,
           first_start_at, last_end_at, total_hours, status, rent_tariff_id, delivery_tariff_id, hour_price_kopecks, km_price_kopecks,
           rent_kopecks, customer_delivery_kopecks, customer_delivery_km, total_kopecks, prepayment_kopecks, payer_kind, payer_legal_profile_id,
-          promo_code_id, discount_kopecks)
+          promo_code_id, discount_kopecks, delivery_method, delivery_hours, delivery_hour_kopecks, min_work_hours)
         SELECT customer_id, id, category_id, region_id, site_point, site_address, ${siteComment ?? null}, requirements, urgency,
           first_start_at, last_end_at, total_hours, 'searching', rent_tariff_id, delivery_tariff_id, hour_price_kopecks, km_price_kopecks,
-          rent_kopecks, delivery_kopecks, reference_route_km, total_kopecks, ${prepayment}, ${payer.kind},
-          ${payer.kind === 'legal' ? payer.legalProfileId : null}, promo_code_id, discount_kopecks
+          rent_kopecks, delivery_kopecks, CASE WHEN delivery_method = 'self' THEN 0 ELSE reference_route_km END, total_kopecks, ${prepayment}, ${payer.kind},
+          ${payer.kind === 'legal' ? payer.legalProfileId : null}, promo_code_id, discount_kopecks, delivery_method, delivery_hours, delivery_hour_kopecks, min_work_hours
         FROM quotes WHERE id = ${quoteId}
         RETURNING id`);
       const orderId = ins.rows[0]?.id as string;
@@ -203,25 +205,38 @@ export class OrdersService implements OnModuleInit {
   // ── Продление работ (Н-5, Н-28, К-4) ────────────────────────────────────
 
   async extensions(orderId: string) {
-    const res = await this.core.db.execute(sql`SELECT id, hours, amount_kopecks, status, created_at, decided_at FROM order_extensions WHERE order_id = ${orderId} ORDER BY created_at`);
-    return res.rows;
+    return this.extensionsSvc.list(orderId);
   }
 
   /**
    * Заказчик подтверждает или отклоняет продление. После подтверждения машинист продолжает работу сразу,
-   * сумма выставляется к оплате; неоплата становится задолженностью (Н-28). Работает тот же машинист на той же технике (К-4).
+   * сумма выставляется к оплате; неоплата становится задолженностью (Н-28).
+   * Решение 10 (Т-6): до 10 ч работы в смене — тот же машинист; остаток — смена второго машиниста, назначенного заранее.
    */
   async decideExtension(customerId: string, orderId: string, extensionId: string, approve: boolean): Promise<void> {
     await this.core.db.transaction(async (tx) => {
       const order = await this.core.lock(tx, orderId);
       if (order.customer_id !== customerId) throw new AppException(ERROR_CODES.NOT_FOUND, 'Заказ не найден', HttpStatus.NOT_FOUND);
-      const res = await tx.execute<{ id: string; shift_id: string; hours: number; amount_kopecks: string }>(sql`
-        SELECT id, shift_id, hours, amount_kopecks FROM order_extensions WHERE id = ${extensionId} AND order_id = ${orderId} AND status = 'requested' FOR UPDATE`);
+      const res = await tx.execute<ExtensionRow>(sql`
+        SELECT * FROM order_extensions WHERE id = ${extensionId} AND order_id = ${orderId} AND status IN ('requested', 'awaiting_operator') FOR UPDATE`);
       const ext = res.rows[0];
       if (!ext) throw new AppException(ERROR_CODES.NOT_FOUND, 'Запрос не найден', HttpStatus.NOT_FOUND);
+      // Полное продление нельзя подтвердить, пока не назначен второй машинист (Т-6 п. 3).
+      if (approve && ext.status === 'awaiting_operator') {
+        throw new AppException(ERROR_CODES.EXTENSION_UNAVAILABLE, 'Исполнитель ещё назначает второго машиниста — подтвердить продление пока нельзя', HttpStatus.CONFLICT);
+      }
       const recipients = [...(await this.core.operatorsOf(orderId, tx)), ...(order.partner_org_id ? await this.core.partnerStaff(order.partner_org_id, tx) : [])];
+      if (approve) {
+        // Смена уже закончилась — продлевать нечего (бронь техники могла быть освобождена).
+        const st = await tx.execute<{ status: string }>(sql`SELECT status FROM order_shifts WHERE id = ${ext.shift_id}`);
+        if (st.rows[0]?.status !== 'in_progress') {
+          throw new AppException(ERROR_CODES.EXTENSION_UNAVAILABLE, 'Смена уже завершена — продление недоступно', HttpStatus.CONFLICT);
+        }
+      }
       if (!approve) {
         await tx.execute(sql`UPDATE order_extensions SET status = 'rejected', decided_by = ${customerId}, decided_at = now() WHERE id = ${ext.id}`);
+        await this.core.jobs.cancel(`extension:${ext.id}:assign`, tx);
+        await this.extensionsSvc.releaseSecondOperator(tx, ext.id);
         await this.core.events.emit({ type: 'order.extension_rejected', orderId, userIds: recipients, payload: { extensionId } }, tx);
         return;
       }
@@ -238,7 +253,7 @@ export class OrdersService implements OnModuleInit {
         await tx.execute(sql`ROLLBACK TO SAVEPOINT ext`);
         throw new AppException(ERROR_CODES.EXTENSION_UNAVAILABLE, 'Техника занята после окончания заказа — продление невозможно', HttpStatus.CONFLICT);
       }
-      await tx.execute(sql`UPDATE order_shifts SET ends_at = ends_at + ${`${ext.hours} hours`}::interval, hours = hours + ${ext.hours} WHERE id = ${ext.shift_id}`);
+      const secondShiftId = await this.extensionsSvc.applyApproved(tx, order, ext);
       await tx.execute(sql`UPDATE order_extensions SET status = 'approved', decided_by = ${customerId}, decided_at = now() WHERE id = ${ext.id}`);
       await tx.execute(sql`
         UPDATE orders SET extra_hours = extra_hours + ${ext.hours}, extra_kopecks = extra_kopecks + ${Number(ext.amount_kopecks)},
@@ -247,8 +262,12 @@ export class OrdersService implements OnModuleInit {
         WHERE id = ${orderId}`);
       await tx.execute(sql`
         INSERT INTO order_status_history (order_id, shift_id, from_status, to_status, actor_type, actor_id, reason, meta)
-        VALUES (${orderId}, ${ext.shift_id}, ${order.status}, ${order.status}, 'customer', ${customerId}, 'Продление подтверждено', ${JSON.stringify({ hours: ext.hours, amountKopecks: Number(ext.amount_kopecks) })}::jsonb)`);
-      await this.core.events.emit({ type: 'order.extension_approved', orderId, userIds: recipients, payload: { extensionId, hours: ext.hours, ms } }, tx);
+        VALUES (${orderId}, ${ext.shift_id}, ${order.status}, ${order.status}, 'customer', ${customerId}, 'Продление подтверждено',
+          ${JSON.stringify({ hours: ext.hours, amountKopecks: Number(ext.amount_kopecks), firstHours: ext.first_hours, secondHours: ext.second_hours, secondShiftId, partial: ext.partial })}::jsonb)`);
+      await this.core.events.emit({ type: 'order.extension_approved', orderId, userIds: recipients, payload: { extensionId, hours: ext.hours, ms, firstHours: ext.first_hours, secondHours: ext.second_hours, secondShiftId } }, tx);
+      if (secondShiftId && ext.second_user_id) {
+        await this.core.events.emit({ type: 'order.operator_assigned', orderId, orgId: order.partner_org_id, userIds: [ext.second_user_id], payload: { shiftId: secondShiftId } }, tx);
+      }
       await this.core.events.emit({ type: 'order.payment_due', orderId, userIds: [customerId], payload: { reason: 'extension', amountKopecks: Number(ext.amount_kopecks) } }, tx);
     });
   }
@@ -272,11 +291,13 @@ export class OrdersService implements OnModuleInit {
         INSERT INTO orders (customer_id, quote_id, category_id, region_id, site_point, site_address, site_comment, requirements, urgency,
           first_start_at, last_end_at, total_hours, status, rent_tariff_id, delivery_tariff_id, hour_price_kopecks, km_price_kopecks,
           rent_kopecks, customer_delivery_kopecks, customer_delivery_km, total_kopecks, prepayment_kopecks, payer_kind,
-          agent_org_id, source, created_by_user_id, customer_link_token_hash, promo_code_id, discount_kopecks)
+          agent_org_id, source, created_by_user_id, customer_link_token_hash, promo_code_id, discount_kopecks,
+          delivery_method, delivery_hours, delivery_hour_kopecks, min_work_hours)
         SELECT customer_id, id, category_id, region_id, site_point, site_address, ${siteComment ?? null}, requirements, urgency,
           first_start_at, last_end_at, total_hours, 'awaiting_customer_confirmation', rent_tariff_id, delivery_tariff_id, hour_price_kopecks, km_price_kopecks,
-          rent_kopecks, delivery_kopecks, reference_route_km, total_kopecks, total_kopecks, NULL,
-          ${agentOrgId}, 'agent', ${agentUserId}, ${sha256(token)}, promo_code_id, discount_kopecks
+          rent_kopecks, delivery_kopecks, CASE WHEN delivery_method = 'self' THEN 0 ELSE reference_route_km END, total_kopecks, total_kopecks, NULL,
+          ${agentOrgId}, 'agent', ${agentUserId}, ${sha256(token)}, promo_code_id, discount_kopecks,
+          delivery_method, delivery_hours, delivery_hour_kopecks, min_work_hours
         FROM quotes WHERE id = ${quoteId} RETURNING id`);
       const orderId = ins.rows[0]?.id as string;
       await this.insertShifts(tx, orderId, quoteId);
@@ -436,6 +457,8 @@ export class OrdersService implements OnModuleInit {
       site: { lat: Number(order.site_lat), lng: Number(order.site_lng), address: order.site_address, comment: order.site_comment },
       urgency: order.urgency,
       totalHours: order.total_hours,
+      // Способ доставки, зафиксированный в заказе (Т-12); null — заказ до решения 10.
+      deliveryMethod: order.delivery_method,
       shifts: shifts.map((s) => ({
         id: s.id, seq: s.seq, start: new Date(s.starts_at).toISOString(), end: new Date(s.ends_at).toISOString(), hours: s.hours, status: s.status,
         operator: s.operator_user_id ? toOperator(operators.find((o) => o.id === s.operator_user_id)) : null,
@@ -450,6 +473,11 @@ export class OrdersService implements OnModuleInit {
     if (audience === 'operator') return base;
     const customerPrice = {
       rentKopecks: Number(order.rent_kopecks),
+      hourPriceKopecks: Number(order.hour_price_kopecks),
+      kmPriceKopecks: order.km_price_kopecks === null ? null : Number(order.km_price_kopecks),
+      deliveryMethod: order.delivery_method,
+      deliveryHours: order.delivery_hours,
+      deliveryHourKopecks: Number(order.delivery_hour_kopecks),
       deliveryKopecks: Number(order.customer_delivery_kopecks),
       deliveryKm: Number(order.customer_delivery_km),
       totalKopecks: Number(order.total_kopecks),

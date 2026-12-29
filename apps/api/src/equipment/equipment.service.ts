@@ -20,6 +20,8 @@ import {
   userActionLog,
 } from '../database/schema';
 import { FilesService } from '../files/files.service';
+import { JobsService } from '../jobs/jobs.service';
+import { revokeUnitOffers } from '../orders/offer-revoke';
 import { DocumentsService, type DocumentView, type RequirementView } from '../organizations/documents.service';
 
 type UnitRow = typeof equipmentUnits.$inferSelect;
@@ -38,6 +40,8 @@ export interface UnitView {
   base: { lat: number; lng: number; address: string };
   workRadiusKm: number;
   allowBeyondRadius: boolean;
+  /** Способ доставки (Т-2): своим ходом или перевозится. */
+  deliveryMethod: 'self' | 'transported';
   isOnline: boolean;
   verificationStatus: UnitVerificationStatus;
   rejectionReason: string | null;
@@ -47,8 +51,8 @@ export interface UnitView {
   documents?: RequirementView[];
 }
 
-/** Поля, изменение которых у проверенной техники требует повторной проверки (С-10). */
-const IDENTITY_FIELDS = ['categoryId', 'brand', 'model', 'year', 'regNumber'] as const;
+/** Поля, изменение которых у проверенной техники требует повторной проверки (С-10; способ доставки — Т-2.1). */
+const IDENTITY_FIELDS = ['categoryId', 'brand', 'model', 'year', 'regNumber', 'deliveryMethod'] as const;
 
 @Injectable()
 export class EquipmentService {
@@ -57,6 +61,7 @@ export class EquipmentService {
     private readonly catalog: CatalogService,
     private readonly docs: DocumentsService,
     private readonly files: FilesService,
+    private readonly jobs: JobsService,
   ) {}
 
   async list(orgId: string, includeArchived = false): Promise<UnitView[]> {
@@ -79,6 +84,8 @@ export class EquipmentService {
           orgId, categoryId: dto.categoryId, brand: dto.brand, model: dto.model, year: dto.year ?? null,
           regNumber: normalizeReg(dto.regNumber), attributes, basePoint: point(dto.base.lat, dto.base.lng),
           baseAddress: dto.base.address, workRadiusKm: dto.workRadiusKm, allowBeyondRadius: dto.allowBeyondRadius, createdBy: userId,
+          // Не указан — способ вида техники по умолчанию (Т-2).
+          deliveryMethod: dto.deliveryMethod ?? cat.defaultDeliveryMethod,
         })
         .returning({ id: equipmentUnits.id });
       if (!row) throw new Error('Техника не сохранена');
@@ -119,10 +126,15 @@ export class EquipmentService {
           ...(dto.base ? { basePoint: point(dto.base.lat, dto.base.lng), baseAddress: dto.base.address } : {}),
           ...(dto.workRadiusKm !== undefined ? { workRadiusKm: dto.workRadiusKm } : {}),
           ...(dto.allowBeyondRadius !== undefined ? { allowBeyondRadius: dto.allowBeyondRadius } : {}),
+          ...(dto.deliveryMethod !== undefined ? { deliveryMethod: dto.deliveryMethod } : {}),
           ...(resetVerification ? { isOnline: false } : {}),
         }).where(eq(equipmentUnits.id, unitId));
         if (resetVerification) {
-          await this.transition(tx, unit, 'pending', { actorUserId: userId, reason: 'Изменены основные данные техники' }, { submittedAt: new Date() });
+          const methodChanged = dto.deliveryMethod !== undefined && dto.deliveryMethod !== unit.deliveryMethod;
+          const reason = methodChanged ? 'Изменён способ доставки техники' : 'Изменены основные данные техники';
+          await this.transition(tx, unit, 'pending', { actorUserId: userId, reason }, { submittedAt: new Date() });
+          // Т-2.2: открытые предложения этой технике закрываются в той же транзакции.
+          await revokeUnitOffers(tx, this.jobs, sql`id = ${unitId}`, reason);
         }
       });
       return unitId;
@@ -135,7 +147,10 @@ export class EquipmentService {
     if (await this.hasFutureBookings(unitId)) {
       throw new AppException(ERROR_CODES.CONFLICT, 'У техники есть предстоящие заказы', HttpStatus.CONFLICT);
     }
-    await this.db.update(equipmentUnits).set({ archivedAt: new Date(), isOnline: false }).where(eq(equipmentUnits.id, unit.id));
+    await this.db.transaction(async (tx) => {
+      await tx.update(equipmentUnits).set({ archivedAt: new Date(), isOnline: false }).where(eq(equipmentUnits.id, unit.id));
+      await revokeUnitOffers(tx, this.jobs, sql`id = ${unit.id}`, 'Техника в архиве');
+    });
     await this.log(userId, orgId, 'equipment.archived', unitId, null);
   }
 
@@ -171,7 +186,10 @@ export class EquipmentService {
       }
       await this.catalog.assertUnitCategory(unit.categoryId);
     }
-    await this.db.update(equipmentUnits).set({ isOnline: online }).where(eq(equipmentUnits.id, unitId));
+    await this.db.transaction(async (tx) => {
+      await tx.update(equipmentUnits).set({ isOnline: online }).where(eq(equipmentUnits.id, unitId));
+      if (!online) await revokeUnitOffers(tx, this.jobs, sql`id = ${unitId}`, 'Техника снята с линии');
+    });
     await this.log(userId, orgId, online ? 'equipment.online' : 'equipment.offline', unitId, null);
     return this.view(unitId, true);
   }
@@ -265,15 +283,19 @@ export class EquipmentService {
         });
       }
     }
-    await this.db.transaction((tx) =>
-      this.transition(tx, unit, decision, { actorAdminId: adminId, reason: reason ?? undefined },
-        decision === 'approved' ? { verifiedAt: new Date(), rejectionReason: null } : { rejectionReason: reason, isOnline: false }),
-    );
+    await this.db.transaction(async (tx) => {
+      await this.transition(tx, unit, decision, { actorAdminId: adminId, reason: reason ?? undefined },
+        decision === 'approved' ? { verifiedAt: new Date(), rejectionReason: null } : { rejectionReason: reason, isOnline: false });
+      if (decision === 'rejected') await revokeUnitOffers(tx, this.jobs, sql`id = ${unitId}`, 'Техника отклонена модерацией');
+    });
     return this.view(unitId, true);
   }
 
   async forceOffline(unitId: string): Promise<void> {
-    await this.db.update(equipmentUnits).set({ isOnline: false }).where(eq(equipmentUnits.id, unitId));
+    await this.db.transaction(async (tx) => {
+      await tx.update(equipmentUnits).set({ isOnline: false }).where(eq(equipmentUnits.id, unitId));
+      await revokeUnitOffers(tx, this.jobs, sql`id = ${unitId}`, 'Техника снята с линии');
+    });
   }
 
   // ── Внутреннее ────────────────────────────────────────────────────────────
@@ -300,6 +322,7 @@ export class EquipmentService {
       regNumber: (r['reg_number'] as string | null) ?? null, attributes: r['attributes'] as Record<string, unknown>,
       base: { lat: Number(r['lat']), lng: Number(r['lng']), address: String(r['base_address']) },
       workRadiusKm: Number(r['work_radius_km']), allowBeyondRadius: Boolean(r['allow_beyond_radius']),
+      deliveryMethod: r['delivery_method'] as 'self' | 'transported',
       isOnline: Boolean(r['is_online']), verificationStatus: r['verification_status'] as UnitVerificationStatus,
       rejectionReason: (r['rejection_reason'] as string | null) ?? null, archived: r['archived_at'] !== null,
       photos: photos.map((p) => ({ id: p.id, fileId: p.fileId, sort: p.sort })),

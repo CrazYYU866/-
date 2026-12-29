@@ -40,8 +40,8 @@ describe('Этап 6: заказы и распределение', () => {
     const base = north(km);
     const unit = await pool.query(
       `INSERT INTO equipment_units (org_id, category_id, brand, model, year, attributes, base_point, base_address, work_radius_km, allow_beyond_radius,
-         is_online, verification_status, created_by)
-       VALUES ($1, $2, 'JCB', '8030', 2021, '{"operating_weight": 3}', ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography, 'База', 150, true, true, 'approved', $5)
+         is_online, verification_status, created_by, delivery_method)
+       VALUES ($1, $2, 'JCB', '8030', 2021, '{"operating_weight": 3}', ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography, 'База', 150, true, true, 'approved', $5, 'transported')
        RETURNING id`, [org.id, catId, base.lng, base.lat, owner.userId]);
     const operators: Company['operators'] = [];
     for (let i = 0; i < (opts.operators ?? 1); i++) {
@@ -298,8 +298,8 @@ describe('Этап 6: заказы и распределение', () => {
     await assign(c, id1);
     await pool.query("UPDATE equipment_units SET is_online = true WHERE id = $1", [c.unitId]);
     const second = await pool.query(
-      `INSERT INTO equipment_units (org_id, category_id, brand, model, year, attributes, base_point, base_address, work_radius_km, is_online, verification_status, created_by)
-       SELECT org_id, category_id, brand, '2', year, attributes, base_point, base_address, 150, true, 'approved', created_by FROM equipment_units WHERE id = $1 RETURNING id`, [c.unitId]);
+      `INSERT INTO equipment_units (org_id, category_id, brand, model, year, attributes, base_point, base_address, work_radius_km, is_online, verification_status, created_by, delivery_method)
+       SELECT org_id, category_id, brand, '2', year, attributes, base_point, base_address, 150, true, 'approved', created_by, delivery_method FROM equipment_units WHERE id = $1 RETURNING id`, [c.unitId]);
     expect(second.rows[0].id).toBeTruthy();
     // Единственный машинист занят в этот день — компания не может взять второй заказ на ту же дату.
     const id2 = await order([{ date: mskDate(2), startTime: '08:00', hours: 4 }]);
@@ -332,8 +332,8 @@ describe('Этап 6: заказы и распределение', () => {
     const before = await pool.query('SELECT total_kopecks, partner_delivery_kopecks FROM orders WHERE id = $1', [id]);
     const far = north(25);
     const spare = await pool.query(
-      `INSERT INTO equipment_units (org_id, category_id, brand, model, year, attributes, base_point, base_address, work_radius_km, verification_status, created_by)
-       VALUES ($1, $2, 'CAT', '301', 2022, '{"operating_weight": 3}', ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography, 'Вторая база', 100, 'approved', $5) RETURNING id`,
+      `INSERT INTO equipment_units (org_id, category_id, brand, model, year, attributes, base_point, base_address, work_radius_km, verification_status, created_by, delivery_method)
+       VALUES ($1, $2, 'CAT', '301', 2022, '{"operating_weight": 3}', ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography, 'Вторая база', 100, 'approved', $5, 'transported') RETURNING id`,
       [c.orgId, catId, far.lng, far.lat, c.ownerUserId]);
     await t.http().post(`/api/v1/partner/orders/${id}/replace-unit`).set(inOrg(c.owner, c.orgId)).send({ unitId: spare.rows[0].id }).expect(204);
     const after = await pool.query('SELECT total_kopecks, partner_delivery_kopecks, equipment_unit_id FROM orders WHERE id = $1', [id]);
@@ -433,8 +433,8 @@ describe('Этап 6: заказы и распределение', () => {
     const a = await company(5);
     const second = north(6);
     await pool.query(
-      `INSERT INTO equipment_units (org_id, category_id, brand, model, year, attributes, base_point, base_address, work_radius_km, allow_beyond_radius, is_online, verification_status, created_by)
-       VALUES ($1, $2, 'CAT', '2', 2021, '{"operating_weight": 3}', ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography, 'База 2', 150, true, true, 'approved', $5)`,
+      `INSERT INTO equipment_units (org_id, category_id, brand, model, year, attributes, base_point, base_address, work_radius_km, allow_beyond_radius, is_online, verification_status, created_by, delivery_method)
+       VALUES ($1, $2, 'CAT', '2', 2021, '{"operating_weight": 3}', ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography, 'База 2', 150, true, true, 'approved', $5, 'transported')`,
       [a.orgId, catId, second.lng, second.lat, a.ownerUserId]);
     const b = await company(20);
     const id = await order();
@@ -536,8 +536,8 @@ describe('Этап 6: заказы и распределение', () => {
     const base = north(12);
     await pool.query(
       `INSERT INTO equipment_units (org_id, category_id, brand, model, year, attributes, base_point, base_address, work_radius_km, allow_beyond_radius,
-         is_online, verification_status, created_by)
-       VALUES ($1, $2, 'CAT', '301', 2022, '{"operating_weight": 3}', ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography, 'База 2', 150, true, true, 'approved', $5)`,
+         is_online, verification_status, created_by, delivery_method)
+       VALUES ($1, $2, 'CAT', '301', 2022, '{"operating_weight": 3}', ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography, 'База 2', 150, true, true, 'approved', $5, 'transported')`,
       [a.orgId, catId, base.lng, base.lat, a.ownerUserId]);
     const b = await company(25);
     const first = await order();

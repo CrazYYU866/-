@@ -4,6 +4,9 @@ export const ATTRIBUTE_TYPES = ['number', 'integer', 'boolean', 'text', 'enum', 
 export type AttributeType = (typeof ATTRIBUTE_TYPES)[number];
 export const TARIFF_KINDS = ['rent_hour', 'delivery_km'] as const;
 export type TariffKind = (typeof TARIFF_KINDS)[number];
+/** Способ доставки единицы (решение 10, Т-2): своим ходом или перевозится тралом / на прицепе. */
+export const DELIVERY_METHODS = ['self', 'transported'] as const;
+export type DeliveryMethod = (typeof DELIVERY_METHODS)[number];
 export const UNIT_VERIFICATION_STATUSES = ['draft', 'pending', 'approved', 'rejected'] as const;
 export type UnitVerificationStatus = (typeof UNIT_VERIFICATION_STATUSES)[number];
 
@@ -20,6 +23,11 @@ export const CreateCategorySchema = z.object({
   visibleToCustomers: z.boolean().default(true),
   visibleToPartners: z.boolean().default(true),
   sort: z.number().int().default(0),
+  // Решение 10 (Т-8): значения по умолчанию — как в docs/TARIFFS.md.
+  defaultDeliveryMethod: z.enum(DELIVERY_METHODS).default('self'),
+  minHoursSelf: z.number().int().min(1).max(24).default(4),
+  minHoursTransported: z.number().int().min(1).max(24).default(8),
+  deliveryHours: z.number().int().min(0).max(24).default(1),
 });
 export type CreateCategory = z.infer<typeof CreateCategorySchema>;
 export const UpdateCategorySchema = z.object({
@@ -31,6 +39,10 @@ export const UpdateCategorySchema = z.object({
   visibleToCustomers: z.boolean().optional(),
   visibleToPartners: z.boolean().optional(),
   sort: z.number().int().optional(),
+  defaultDeliveryMethod: z.enum(DELIVERY_METHODS).optional(),
+  minHoursSelf: z.number().int().min(1).max(24).optional(),
+  minHoursTransported: z.number().int().min(1).max(24).optional(),
+  deliveryHours: z.number().int().min(0).max(24).optional(),
 });
 export type UpdateCategory = z.infer<typeof UpdateCategorySchema>;
 
@@ -127,6 +139,8 @@ export const CreateUnitSchema = z.object({
   base: GeoPointSchema.extend({ address: z.string().trim().min(5).max(500) }),
   workRadiusKm: z.number().int().min(1).max(1000),
   allowBeyondRadius: z.boolean().default(false),
+  /** Не указан — способ вида техники по умолчанию (Т-2). */
+  deliveryMethod: z.enum(DELIVERY_METHODS).optional(),
 });
 export type CreateUnit = z.infer<typeof CreateUnitSchema>;
 /** Частичное обновление: без значений по умолчанию, иначе незатронутые поля сбрасывались бы. */
@@ -140,6 +154,8 @@ export const UpdateUnitSchema = z.object({
   base: GeoPointSchema.extend({ address: z.string().trim().min(5).max(500) }).optional(),
   workRadiusKm: z.number().int().min(1).max(1000).optional(),
   allowBeyondRadius: z.boolean().optional(),
+  /** Изменение у проверенной единицы — снятие с линии и повторная модерация (Т-2.1). */
+  deliveryMethod: z.enum(DELIVERY_METHODS).optional(),
 });
 export type UpdateUnit = z.infer<typeof UpdateUnitSchema>;
 

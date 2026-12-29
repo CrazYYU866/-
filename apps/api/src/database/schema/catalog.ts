@@ -44,6 +44,11 @@ export const equipmentCategories = pgTable('equipment_categories', {
   visibleToCustomers: boolean('visible_to_customers').notNull().default(true),
   visibleToPartners: boolean('visible_to_partners').notNull().default(true),
   sort: integer('sort').notNull().default(0),
+  // Решение 10 (Т-2, Т-3, Т-8): способ доставки по умолчанию, минимумы однодневного заказа, часы подачи.
+  defaultDeliveryMethod: text('default_delivery_method', { enum: ['self', 'transported'] }).notNull().default('self'),
+  minHoursSelf: integer('min_hours_self').notNull().default(4),
+  minHoursTransported: integer('min_hours_transported').notNull().default(8),
+  deliveryHours: integer('delivery_hours').notNull().default(1),
   archivedAt: timestamp('archived_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -94,6 +99,8 @@ export const equipmentUnits = pgTable('equipment_units', {
   baseAddress: text('base_address').notNull(),
   workRadiusKm: integer('work_radius_km').notNull(),
   allowBeyondRadius: boolean('allow_beyond_radius').notNull().default(false),
+  /** Фактический способ доставки (Т-2): указывает исполнитель, проверяет модерация. */
+  deliveryMethod: text('delivery_method', { enum: ['self', 'transported'] }).notNull().default('self'),
   isOnline: boolean('is_online').notNull().default(false),
   verificationStatus: text('verification_status', { enum: ['draft', 'pending', 'approved', 'rejected'] }).notNull().default('draft'),
   rejectionReason: text('rejection_reason'),

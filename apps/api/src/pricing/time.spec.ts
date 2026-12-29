@@ -26,4 +26,14 @@ describe('время и смены', () => {
     expect(shifts.map((s) => s.hours)).toEqual([11, 4]);
     expect(shifts[1]?.start).toBe(msk('2026-12-07T17:00:00').toISOString());
   });
+
+  it('решение 10 (Т-5): смены машинистов до 10 ч, деление от максимума', () => {
+    const split = (hours: number) =>
+      splitIntoShifts([{ start: msk('2026-12-07T00:00:00'), end: new Date(msk('2026-12-07T00:00:00').getTime() + hours * 3_600_000) }], 10).map((s) => s.hours);
+    expect(split(10)).toEqual([10]);
+    expect(split(12)).toEqual([10, 2]);
+    expect(split(13)).toEqual([10, 3]);
+    expect(split(21)).toEqual([10, 10, 1]);
+    expect(split(24)).toEqual([10, 10, 4]);
+  });
 });

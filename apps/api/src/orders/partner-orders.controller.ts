@@ -9,6 +9,7 @@ import { AppException } from '../common/app-exception';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { CurrentOrg, OrgContextGuard, OrgRoles, type OrgContext } from '../organizations/org-context.guard';
 import { AssignmentService } from './assignment.service';
+import { ExtensionService } from './extension.service';
 import { MatchingService } from './matching.service';
 import { OperatorService } from './operator.service';
 import { OrderCore } from './order-core';
@@ -29,7 +30,33 @@ export class PartnerOrdersController {
     private readonly matching: MatchingService,
     private readonly assignment: AssignmentService,
     private readonly orders: OrdersService,
+    private readonly extensions: ExtensionService,
   ) {}
+
+  // ── Продление вторым машинистом (решение 10, Т-6) ─────────────────────────
+  @Get('orders/:id/extensions')
+  async orderExtensions(@CurrentOrg() org: OrgContext, @Param('id', ParseUUIDPipe) id: string) {
+    const order = await this.core.get(id);
+    if (order.partner_org_id !== org.orgId) throw new AppException(ERROR_CODES.NOT_FOUND, 'Заказ не найден', HttpStatus.NOT_FOUND);
+    return this.extensions.list(id);
+  }
+
+  @Get('orders/:id/extensions/:extId/available-operators')
+  extensionOperators(@CurrentOrg() org: OrgContext, @Param('id', ParseUUIDPipe) id: string, @Param('extId', ParseUUIDPipe) ext: string) {
+    return this.extensions.availableOperators(org, id, ext);
+  }
+
+  @Post('orders/:id/extensions/:extId/assign-operator')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async assignExtensionOperator(@CurrentOrg() org: OrgContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('extId', ParseUUIDPipe) ext: string, @Body(new ZodValidationPipe(z.object({ memberId: z.string().uuid() }))) dto: { memberId: string }): Promise<void> {
+    await this.extensions.assignSecondOperator(org, u.userId, id, ext, dto.memberId);
+  }
+
+  @Post('orders/:id/extensions/:extId/no-operator')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async noExtensionOperator(@CurrentOrg() org: OrgContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('extId', ParseUUIDPipe) ext: string): Promise<void> {
+    await this.extensions.noSecondOperator(org, u.userId, id, ext);
+  }
 
   @Get('offers')
   async offers(@CurrentOrg() org: OrgContext) {

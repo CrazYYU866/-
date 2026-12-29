@@ -3,6 +3,7 @@ import { OrganizationsModule } from '../organizations/organizations.module';
 import { AdminOrdersController } from './admin-orders.controller';
 import { AssignmentService } from './assignment.service';
 import { ClientOrdersController } from './client-orders.controller';
+import { ExtensionService } from './extension.service';
 import { MatchingService } from './matching.service';
 import { OperatorService } from './operator.service';
 import { OrderCore } from './order-core';
@@ -12,7 +13,7 @@ import { OperatorController, PartnerOrdersController } from './partner-orders.co
 @Module({
   imports: [OrganizationsModule],
   controllers: [ClientOrdersController, PartnerOrdersController, OperatorController, AdminOrdersController],
-  providers: [OrderCore, MatchingService, AssignmentService, OrdersService, OperatorService],
+  providers: [OrderCore, MatchingService, AssignmentService, OrdersService, OperatorService, ExtensionService],
   exports: [OrderCore, MatchingService, AssignmentService, OrdersService],
 })
 export class OrdersModule {}

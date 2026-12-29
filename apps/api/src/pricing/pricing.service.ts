@@ -29,10 +29,21 @@ const ROUTE_CANDIDATES = 5;
 const err = (code: string, message: string, status = HttpStatus.UNPROCESSABLE_ENTITY, details?: unknown) =>
   new AppException(code, message, status, details);
 
+/** Условия подбора по способу доставки и минимуму часов (решение 10, Т-3, Т-4). */
+interface MethodRules {
+  /** Часы однодневного заказа; для многодневного — null (минимум проверен по дням, Т-3). */
+  singleDayHours: number | null;
+  minSelf: number;
+  minTransported: number;
+  /** Есть ли тариф за км: без него перевозимая техника не участвует (Т-4: «с учётом тарифа»). */
+  transportedAllowed: boolean;
+}
+
 /**
- * Расчёт стоимости до запуска поиска (ТЗ §7, §12, §13).
- * Аренда = часы × почасовой тариф (Н-3); доставка = маршрут от базы ближайшей свободной техники × 2 × тариф за км (Н-1, ТЗ §13);
- * км — до 0,1 (Н-6); итог — до целого рубля (Н-6); тарифы — по региону объекта (Н-7, К-15).
+ * Расчёт стоимости до запуска поиска (ТЗ §7, §12, §13; решение 10).
+ * Работа = часы × почасовой тариф; подача = часы подачи вида (1 ч) × почасовой тариф, один раз на заказ (Т-1);
+ * доставка тралом = маршрут от базы ближайшей подходящей техники × 2 × тариф за км — только если эта единица
+ * перевозится (Т-1, Т-4); км — до 0,1 (Н-6); итог — до целого рубля (Н-6); тарифы — по региону объекта (Н-7, К-15).
  */
 @Injectable()
 export class PricingService {
@@ -67,23 +78,39 @@ export class PricingService {
       this.catalog.effectiveTariff(category.id, region.id, 'rent_hour', now),
       this.catalog.effectiveTariff(category.id, region.id, 'delivery_km', now),
     ]);
-    if (!rent || !delivery) {
+    if (!rent) {
       throw err(ERROR_CODES.TARIFF_NOT_FOUND, 'Для этой техники в вашем регионе ещё не задан тариф', HttpStatus.UNPROCESSABLE_ENTITY, {
-        missing: [!rent && 'rent_hour', !delivery && 'delivery_km'].filter(Boolean),
+        missing: ['rent_hour'],
       });
     }
 
+    const multiDay = req.days.length > 1;
+    const rules: MethodRules = {
+      singleDayHours: multiDay ? null : totalHours,
+      minSelf: category.minHoursSelf,
+      minTransported: category.minHoursTransported,
+      transportedAllowed: delivery !== null,
+    };
     const requirementSql = await this.requirementConditions(category.id, req.requirements);
-    const reference = await this.nearestAvailableUnit(category.id, req.site, intervals, requirementSql, region.timezone, now);
+    const reference = await this.nearestAvailableUnit(category.id, req.site, intervals, requirementSql, region.timezone, now, rules);
+    if (!reference) await this.explainNoUnit(category.id, req.site, intervals, requirementSql, rules);
     if (!reference) {
       throw err(ERROR_CODES.NO_EQUIPMENT_AVAILABLE, 'Сейчас нет свободной техники с такими параметрами на это время', HttpStatus.UNPROCESSABLE_ENTITY);
     }
 
+    // Способ доставки — по ближайшей подходящей единице; фиксируется в расчёте и заказе (Т-4, Т-12).
+    const method = reference.deliveryMethod;
+    const minWorkHours = multiDay
+      ? await this.settings.get('min_multiday_day_hours')
+      : method === 'self' ? category.minHoursSelf : category.minHoursTransported;
     // Расчёт (Н-6): км до 0,1; внутренние суммы — копейки; итог — целые рубли.
     const routeKmTenths = Math.round(reference.distanceMeters / 100);
-    const deliveryKopecks = Math.round((routeKmTenths * 2 * delivery.priceKopecks) / 10);
+    const kmPrice = method === 'transported' ? (delivery as { priceKopecks: number }).priceKopecks : null;
+    const deliveryKopecks = kmPrice === null ? 0 : Math.round((routeKmTenths * 2 * kmPrice) / 10);
+    const deliveryHours = category.deliveryHours;
+    const deliveryHourKopecks = deliveryHours * rent.priceKopecks;
     const rentKopecks = totalHours * rent.priceKopecks;
-    const subtotal = rentKopecks + deliveryKopecks;
+    const subtotal = rentKopecks + deliveryHourKopecks + deliveryKopecks;
     const total = Math.round(subtotal / 100) * 100;
     // Промокод (В-33): скидка от полной стоимости; плательщик ещё не выбран — проверка по телефону, по ИНН — при оформлении.
     const promo = req.promoCode ? await this.promo.validate(this.db, req.promoCode, customerId, null) : null;
@@ -100,21 +127,24 @@ export class PricingService {
         customer_id, category_id, region_id, site_point, site_address, requirements, days, shifts, total_hours, urgency,
         first_start_at, last_end_at, reference_unit_id, reference_route_km, reference_route_minutes, routing_provider,
         rent_tariff_id, delivery_tariff_id, hour_price_kopecks, km_price_kopecks,
-        rent_kopecks, delivery_kopecks, subtotal_kopecks, total_kopecks, expires_at, agent_org_id, promo_code_id, discount_kopecks
+        rent_kopecks, delivery_kopecks, subtotal_kopecks, total_kopecks, expires_at, agent_org_id, promo_code_id, discount_kopecks,
+        delivery_method, delivery_hours, delivery_hour_kopecks, min_work_hours
       ) VALUES (
         ${customerId}, ${category.id}, ${region.id}, ST_SetSRID(ST_MakePoint(${req.site.lng}, ${req.site.lat}), 4326)::geography,
         ${req.site.address}, ${JSON.stringify(req.requirements)}::jsonb, ${JSON.stringify(req.days)}::jsonb, ${JSON.stringify(shifts)}::jsonb,
         ${totalHours}, ${urgency}, ${first.start.toISOString()}, ${last.end.toISOString()},
         ${reference.unitId}, ${routeKmTenths / 10}, ${Math.ceil(reference.durationSeconds / 60)}, ${reference.provider},
-        ${rent.tariffId}, ${delivery.tariffId}, ${rent.priceKopecks}, ${delivery.priceKopecks},
-        ${rentKopecks}, ${deliveryKopecks}, ${subtotal}, ${total}, ${expiresAt.toISOString()}, ${agentOrgId}, ${promo?.id ?? null}, ${discount}
+        ${rent.tariffId}, ${kmPrice === null ? null : (delivery?.tariffId ?? null)}, ${rent.priceKopecks}, ${kmPrice},
+        ${rentKopecks}, ${deliveryKopecks}, ${subtotal}, ${total}, ${expiresAt.toISOString()}, ${agentOrgId}, ${promo?.id ?? null}, ${discount},
+        ${method}, ${deliveryHours}, ${deliveryHourKopecks}, ${minWorkHours}
       ) RETURNING id`);
     const id = res.rows[0]?.id;
     if (!id) throw new Error('Расчёт не сохранён');
 
     return {
       id, expiresAt: expiresAt.toISOString(), urgency, region: { id: region.id, name: region.name }, totalHours, shifts,
-      hourPriceKopecks: rent.priceKopecks, kmPriceKopecks: delivery.priceKopecks, deliveryKm: routeKmTenths / 10,
+      hourPriceKopecks: rent.priceKopecks, kmPriceKopecks: kmPrice, deliveryKm: kmPrice === null ? 0 : routeKmTenths / 10,
+      deliveryMethod: method, deliveryHours, deliveryHourKopecks, minWorkHours,
       rentKopecks, deliveryKopecks, totalKopecks: total, discountKopecks: discount, payableKopecks: payable, prepaymentKopecks: prepayment, legalFirstPaymentKopecks: legalFirst,
     };
   }
@@ -154,18 +184,16 @@ export class PricingService {
   }
 
   private async validateTiming(intervals: Interval[], hours: number[], now: Date): Promise<void> {
-    const [minHours, minMultiday, step, leadMin, horizonDays] = await Promise.all([
-      this.settings.get('min_order_hours'),
+    const [minMultiday, step, leadMin, horizonDays] = await Promise.all([
       this.settings.get('min_multiday_day_hours'),
       this.settings.get('order_hour_step'),
       this.settings.get('min_lead_time_min'),
       this.settings.get('max_booking_horizon_days'),
     ]);
-    // Однодневный заказ — минимум 4 часа; многодневный — минимум 8 часов каждый день (М-1, С-19).
-    const multiDay = hours.length > 1;
-    const min = multiDay ? minMultiday : minHours;
-    if (hours.some((h) => h < min)) {
-      throw err(ERROR_CODES.INVALID_SCHEDULE, multiDay ? `В многодневном заказе каждый день — не меньше ${min} ч` : `Минимальная смена — ${min} ч`, HttpStatus.BAD_REQUEST);
+    // Многодневный заказ — минимум 8 часов каждый календарный день у всех видов (Т-3).
+    // Минимум однодневного заказа зависит от вида и способа доставки единицы и проверяется при подборе (Т-3, Т-4).
+    if (hours.length > 1 && hours.some((h) => h < minMultiday)) {
+      throw err(ERROR_CODES.BELOW_MIN_HOURS, `В многодневном заказе каждый день — не меньше ${minMultiday} ч`, HttpStatus.BAD_REQUEST, { minHours: minMultiday });
     }
     if (hours.some((h) => h % step !== 0)) throw err(ERROR_CODES.INVALID_SCHEDULE, `Длительность кратна ${step} ч`, HttpStatus.BAD_REQUEST);
     const first = intervals[0] as Interval;
@@ -217,23 +245,14 @@ export class PricingService {
     requirements: SQL[],
     timeZone: string,
     now: Date,
-  ): Promise<{ unitId: string; distanceMeters: number; durationSeconds: number; provider: string } | null> {
-    const maxKm = await this.settings.get('search_radius_max_km');
-    const sitePoint = sql`ST_SetSRID(ST_MakePoint(${site.lng}, ${site.lat}), 4326)::geography`;
-    const noOverlap = reservationPeriods(intervals).map(
-      (i) => sql`NOT EXISTS (SELECT 1 FROM unit_bookings b WHERE b.unit_id = u.id AND b.status = 'active'
-        AND b.period && tstzrange(${i.start.toISOString()}, ${i.end.toISOString()}))`,
-    );
-    const res = await this.db.execute<{ id: string; lat: number; lng: number }>(sql`
-      SELECT u.id, ST_Y(u.base_point::geometry) AS lat, ST_X(u.base_point::geometry) AS lng
-      FROM equipment_units u JOIN organizations o ON o.id = u.org_id AND o.status = 'verified'
-      WHERE u.category_id = ${categoryId} AND u.is_online AND u.verification_status = 'approved' AND u.archived_at IS NULL
-        AND ST_DWithin(u.base_point, ${sitePoint},
-              (CASE WHEN u.allow_beyond_radius THEN ${maxKm} ELSE LEAST(u.work_radius_km, ${maxKm}) END) * 1000)
-        ${sql.join([...requirements, ...noOverlap].map((c) => sql` AND ${c}`), sql``)}
-      ORDER BY ST_Distance(u.base_point, ${sitePoint})
+    rules: MethodRules,
+  ): Promise<{ unitId: string; distanceMeters: number; durationSeconds: number; provider: string; deliveryMethod: 'self' | 'transported' } | null> {
+    const res = await this.db.execute<{ id: string; lat: number; lng: number; delivery_method: 'self' | 'transported' }>(sql`
+      ${await this.candidateQuery(categoryId, site, intervals, [...requirements, ...methodConditions(rules)])}
       LIMIT 30`);
-    const candidates: Candidate[] = res.rows.map((r) => ({ id: r.id, lat: Number(r.lat), lng: Number(r.lng) }));
+    const candidates: (Candidate & { method: 'self' | 'transported' })[] = res.rows.map((r) => ({
+      id: r.id, lat: Number(r.lat), lng: Number(r.lng), method: r.delivery_method,
+    }));
     if (candidates.length === 0) return null;
 
     const schedules = await this.db
@@ -248,13 +267,56 @@ export class PricingService {
     });
 
     const first = intervals[0] as Interval;
-    let best: { unitId: string; distanceMeters: number; durationSeconds: number; provider: string } | null = null;
+    let best: { unitId: string; distanceMeters: number; durationSeconds: number; provider: string; deliveryMethod: 'self' | 'transported' } | null = null;
     for (const c of available.slice(0, ROUTE_CANDIDATES)) {
       const r = await this.routing.route({ lat: c.lat, lng: c.lng }, site, now);
       if (now.getTime() + r.durationSeconds * 1000 > first.start.getTime()) continue; // не успевает к началу (Л-4)
-      if (!best || r.distanceMeters < best.distanceMeters) best = { unitId: c.id, ...r };
+      if (!best || r.distanceMeters < best.distanceMeters) best = { unitId: c.id, ...r, deliveryMethod: c.method };
     }
     return best;
+  }
+
+  /** Свободная подходящая техника на линии: категория, радиус, характеристики, нет пересечений с бронями. */
+  private async candidateQuery(categoryId: string, site: { lat: number; lng: number }, intervals: Interval[], conditions: SQL[]): Promise<SQL> {
+    const maxKm = await this.settings.get('search_radius_max_km');
+    const sitePoint = sql`ST_SetSRID(ST_MakePoint(${site.lng}, ${site.lat}), 4326)::geography`;
+    const noOverlap = reservationPeriods(intervals).map(
+      (i) => sql`NOT EXISTS (SELECT 1 FROM unit_bookings b WHERE b.unit_id = u.id AND b.status = 'active'
+        AND b.period && tstzrange(${i.start.toISOString()}, ${i.end.toISOString()}))`,
+    );
+    return sql`
+      SELECT u.id, ST_Y(u.base_point::geometry) AS lat, ST_X(u.base_point::geometry) AS lng, u.delivery_method
+      FROM equipment_units u JOIN organizations o ON o.id = u.org_id AND o.status = 'verified'
+      WHERE u.category_id = ${categoryId} AND u.is_online AND u.verification_status = 'approved' AND u.archived_at IS NULL
+        AND ST_DWithin(u.base_point, ${sitePoint},
+              (CASE WHEN u.allow_beyond_radius THEN ${maxKm} ELSE LEAST(u.work_radius_km, ${maxKm}) END) * 1000)
+        ${sql.join([...conditions, ...noOverlap].map((c) => sql` AND ${c}`), sql``)}
+      ORDER BY ST_Distance(u.base_point, ${sitePoint})`;
+  }
+
+  /**
+   * Подходящей техники нет: если она есть, но не проходит только по минимуму часов или по тарифу доставки —
+   * заказчик видит понятную причину (Т-3: «Минимальная продолжительность аренды этой техники — 8 ч»).
+   */
+  private async explainNoUnit(categoryId: string, site: { lat: number; lng: number }, intervals: Interval[], requirements: SQL[], rules: MethodRules): Promise<void> {
+    const res = await this.db.execute<{ delivery_method: 'self' | 'transported' }>(sql`
+      SELECT DISTINCT c.delivery_method FROM (${await this.candidateQuery(categoryId, site, intervals, requirements)}) c`);
+    const methods = res.rows.map((r) => r.delivery_method);
+    if (methods.length === 0) return;
+    const hours = rules.singleDayHours;
+    const fitsMin = (m: 'self' | 'transported') => hours === null || (m === 'self' ? rules.minSelf : rules.minTransported) <= hours;
+    const tariffOk = (m: 'self' | 'transported') => m === 'self' || rules.transportedAllowed;
+    // Есть единица, которой хватает часов, но не задан тариф за км — проблема в тарифе, не в часах.
+    if (methods.some((m) => fitsMin(m) && !tariffOk(m))) {
+      throw err(ERROR_CODES.TARIFF_NOT_FOUND, 'Для этой техники в вашем регионе ещё не задан тариф доставки', HttpStatus.UNPROCESSABLE_ENTITY, {
+        missing: ['delivery_km'],
+      });
+    }
+    const mins = methods.filter((m) => !fitsMin(m)).map((m) => (m === 'self' ? rules.minSelf : rules.minTransported));
+    if (mins.length > 0) {
+      const min = Math.min(...mins);
+      throw err(ERROR_CODES.BELOW_MIN_HOURS, `Минимальная продолжительность аренды этой техники — ${min} ч`, HttpStatus.UNPROCESSABLE_ENTITY, { minHours: min });
+    }
   }
 
   async getQuote(customerId: string, id: string) {
@@ -265,7 +327,17 @@ export class PricingService {
   }
 }
 
-/** Делит рабочие периоды на смены не длиннее maxShift часов (К-3). */
+/** Условия SQL для единицы `u`: минимум однодневного заказа по способу доставки и наличие тарифа за км (Т-3, Т-4). */
+export function methodConditions(rules: MethodRules): SQL[] {
+  const conds: SQL[] = [];
+  if (!rules.transportedAllowed) conds.push(sql`u.delivery_method = 'self'`);
+  if (rules.singleDayHours !== null) {
+    conds.push(sql`(CASE WHEN u.delivery_method = 'self' THEN ${rules.minSelf}::int ELSE ${rules.minTransported}::int END) <= ${rules.singleDayHours}`);
+  }
+  return conds;
+}
+
+/** Делит рабочие периоды на смены машинистов не длиннее maxShift часов, от максимума: 12 = 10 + 2 (Т-5). */
 export function splitIntoShifts(intervals: Interval[], maxShiftHours: number): QuoteShift[] {
   const shifts: QuoteShift[] = [];
   for (const i of intervals) {

@@ -26,8 +26,14 @@ export type OrderRow = {
   total_hours: number;
   status: OrderStatus;
   version: number;
-  km_price_kopecks: string;
+  /** null — техника своим ходом (решение 10, Т-1). */
+  km_price_kopecks: string | null;
   hour_price_kopecks: string;
+  /** Способ доставки, зафиксированный в заказе (Т-12); null — заказ до решения 10. */
+  delivery_method: 'self' | 'transported' | null;
+  delivery_hours: number;
+  delivery_hour_kopecks: string;
+  min_work_hours: number | null;
   rent_kopecks: string;
   customer_delivery_kopecks: string;
   customer_delivery_km: string;
@@ -154,7 +160,12 @@ export class OrderCore {
     await tx.execute(sql`
       UPDATE operator_day_assignments SET status = ${reason}, ended_at = now()
       WHERE order_id = ${orderId} AND status = 'active'
-        AND shift_id IN (SELECT id FROM order_shifts WHERE order_id = ${orderId} AND status <> 'finished')`);
+        AND (shift_id IN (SELECT id FROM order_shifts WHERE order_id = ${orderId} AND status <> 'finished')
+          OR shift_id IS NULL)`);
+    // Открытые продления (в т. ч. ожидающие второго машиниста, Т-6) закрываются вместе с заказом.
+    await tx.execute(sql`
+      UPDATE order_extensions SET status = 'cancelled', decided_at = now(), note = COALESCE(note, 'Заказ снят с исполнителя или отменён')
+      WHERE order_id = ${orderId} AND status IN ('awaiting_operator', 'requested')`);
     await tx.execute(sql`
       UPDATE order_shifts SET operator_user_id = NULL, operator_member_id = NULL, status = 'pending', assign_deadline_at = NULL
       WHERE order_id = ${orderId} AND status NOT IN ('finished', 'cancelled')`);

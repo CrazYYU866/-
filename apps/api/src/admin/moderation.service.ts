@@ -1,6 +1,8 @@
+import { JobsService } from '../jobs/jobs.service';
+import { revokeUnitOffers } from '../orders/offer-revoke';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { ERROR_CODES, type OrganizationStatus, type TransferOwnership } from '@kovsh/contracts';
-import { and, asc, desc, eq, ilike, inArray, isNull, or, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { normalizePhone } from '../auth/phone';
 import { SessionService } from '../auth/session.service';
@@ -32,6 +34,7 @@ export class ModerationService {
     private readonly users: UsersService,
     private readonly sessions: SessionService,
     private readonly audit: AuditService,
+    private readonly jobs: JobsService,
   ) {}
 
   // ── Организации ────────────────────────────────────────────────────────────
@@ -90,6 +93,8 @@ export class ModerationService {
   async blockOrganization(id: string, reason: string, admin: AuthAdmin) {
     return this.db.transaction(async (tx) => {
       const row = await this.orgs.transition(id, ['draft', 'pending_review', 'verified', 'rejected'], 'blocked', { actorAdminId: admin.adminId, reason }, { blockedReason: reason }, tx);
+      // Т-2.2: открытые предложения технике заблокированной компании закрываются.
+      await revokeUnitOffers(tx, this.jobs, sql`org_id = ${id}`, 'Компания заблокирована');
       await this.audit.log({ adminId: admin.adminId, action: 'organization.block', entity: 'organization', entityId: id, reason, ip: admin.ip }, tx);
       return row;
     });

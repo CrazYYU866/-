@@ -7,7 +7,9 @@ import type { OrgContext } from '../organizations/org-context.guard';
 import { fitsSchedule } from '../pricing/time';
 import { SettlementService } from '../finance/settlement.service';
 import { SettingsService } from '../settings/settings.service';
+import { OFFER_REVOKED_JOB } from './offer-revoke';
 import { OrderCore, type OrderRow, type ShiftRow, type Tx } from './order-core';
+import { partnerDeliveryKopecks } from './pricing-snapshot';
 
 type CandidateRow = {
   unit_id: string;
@@ -40,6 +42,24 @@ export class MatchingService implements OnModuleInit {
     this.core.jobs.register('search_tick', (p) => this.tick(String(p['orderId'])));
     this.core.jobs.register('offer_timeout', (p) => this.offerTimeout(String(p['offerId'])));
     this.core.jobs.register('search_deadline', (p) => this.searchDeadline(String(p['orderId']), Number(p['round'])));
+    this.core.jobs.register(OFFER_REVOKED_JOB, (p) => this.offerRevoked(String(p['orderId']), String(p['offerId']), String(p['reason'] ?? '')));
+  }
+
+  /**
+   * Предложение отозвано из-за снятия техники с линии / повторной модерации (Т-2.2): заказ возвращается в поиск.
+   * Идемпотентно: если заказ уже не ждёт ответа по этому предложению — ничего не делает.
+   */
+  async offerRevoked(orderId: string, offerId: string, reason: string): Promise<void> {
+    await this.core.db.transaction(async (tx) => {
+      const order = await this.core.lock(tx, orderId);
+      if (order.status !== 'offered') return;
+      const pending = await tx.execute<{ id: string }>(sql`SELECT id FROM order_offers WHERE order_id = ${orderId} AND status = 'pending'`);
+      if (pending.rows.length > 0) return;
+      const offer = await this.loadOffer(tx, offerId);
+      await this.core.transition(tx, order, 'searching', { type: 'system' }, { reason: reason || 'Техника снята с линии', meta: { offerId, result: 'revoked' } });
+      await this.core.jobs.schedule('search_tick', { orderId }, new Date(), { dedupeKey: `order:${orderId}:tick`, tx });
+      await this.core.events.emit({ type: 'offer.revoked', orderId, orgId: offer.org_id, userIds: await this.core.partnerStaff(offer.org_id, tx), payload: { offerId } }, tx);
+    });
   }
 
   /** Новый раунд поиска с полным сроком (Н-18). */
@@ -147,9 +167,9 @@ export class MatchingService implements OnModuleInit {
     const unit = await this.unitPoint(offer.unit_id);
     const route = await this.routing.route(unit, { lat: order.site_lat, lng: order.site_lng });
     const kmTenths = Math.round(route.distanceMeters / 100);
-    const partnerDelivery = Math.round((kmTenths * 2 * Number(order.km_price_kopecks)) / 10);
+    const partnerDelivery = partnerDeliveryKopecks(order, kmTenths);
     const split = await this.settlement.split({ ...order, partner_delivery_kopecks: partnerDelivery });
-    return { amountKopecks: split.partner, deliveryKm: kmTenths / 10 };
+    return { amountKopecks: split.partner, deliveryKm: order.delivery_method === 'self' ? 0 : kmTenths / 10 };
   }
 
   async accept(offerId: string, org: OrgContext, userId: string): Promise<void> {
@@ -171,6 +191,23 @@ export class MatchingService implements OnModuleInit {
       if (offer.status !== 'pending' || !fresh.rows[0]?.ok || order.status !== 'offered') {
         return 'expired' as const;
       }
+      // Т-2.2: актуальный статус техники проверяется в момент принятия с блокировкой строки техники и компании.
+      // Снятие с линии / повторная модерация обновляют ту же строку, поэтому действия выполняются строго по очереди.
+      const unitRes = await tx.execute<{ ok: boolean }>(sql`
+        SELECT (u.is_online AND u.verification_status = 'approved' AND u.archived_at IS NULL AND o.status = 'verified') AS ok
+        FROM equipment_units u JOIN organizations o ON o.id = u.org_id WHERE u.id = ${offer.unit_id}
+        FOR SHARE OF u, o`);
+      // Предложение могли отозвать, пока ждали блокировку техники — перечитываем.
+      const offerNow = await this.loadOffer(tx, offerId);
+      if (!unitRes.rows[0]?.ok || offerNow.status !== 'pending') {
+        if (offerNow.status === 'pending') {
+          await tx.execute(sql`UPDATE order_offers SET status = 'revoked', responded_at = now(), responder_id = ${userId} WHERE id = ${offerId}`);
+          await this.core.jobs.cancel(`offer:${offerId}`, tx);
+        }
+        await this.core.transition(tx, order, 'searching', { type: 'system' }, { reason: 'Техника снята с линии или на повторной проверке', meta: { offerId, result: 'unit_unavailable' } });
+        await this.core.jobs.schedule('search_tick', { orderId }, new Date(), { dedupeKey: `order:${orderId}:tick`, tx });
+        return 'unit_unavailable' as const;
+      }
       const memberRes = await tx.execute<{ id: string }>(sql`
         SELECT id FROM organization_members WHERE org_id = ${org.orgId} AND user_id = ${userId} AND status = 'active'`);
       const memberId = memberRes.rows[0]?.id ?? null;
@@ -188,10 +225,10 @@ export class MatchingService implements OnModuleInit {
       await this.core.jobs.cancel(`order:${orderId}:deadline`, tx);
 
       const kmTenths = Math.round(route.distanceMeters / 100);
-      const partnerDelivery = Math.round((kmTenths * 2 * Number(order.km_price_kopecks)) / 10);
+      const partnerDelivery = partnerDeliveryKopecks(order, kmTenths);
       const patch = [
         sql`partner_org_id = ${org.orgId}`, sql`equipment_unit_id = ${offer.unit_id}`, sql`managing_member_id = ${memberId}`,
-        sql`partner_delivery_km = ${kmTenths / 10}`, sql`partner_delivery_kopecks = ${partnerDelivery}`,
+        sql`partner_delivery_km = ${order.delivery_method === 'self' ? 0 : kmTenths / 10}`, sql`partner_delivery_kopecks = ${partnerDelivery}`,
       ];
       const actor = { type: 'partner' as const, id: userId };
       await this.core.assignmentLog(tx, { orderId, orgId: org.orgId, unitId: offer.unit_id, kind: 'accepted', actorId: userId });
@@ -215,6 +252,9 @@ export class MatchingService implements OnModuleInit {
     });
     if (outcome === 'expired') throw new AppException(ERROR_CODES.OFFER_EXPIRED, 'Предложение уже неактуально', HttpStatus.CONFLICT);
     if (outcome === 'unavailable') throw new AppException(ERROR_CODES.OFFER_UNAVAILABLE, 'Техника уже занята на это время', HttpStatus.CONFLICT);
+    if (outcome === 'unit_unavailable') {
+      throw new AppException(ERROR_CODES.UNIT_NOT_AVAILABLE, 'Техника снята с линии или на повторной проверке — заказ принять нельзя', HttpStatus.CONFLICT);
+    }
   }
 
   async scheduleAssignmentTimers(tx: Tx, orderId: string, deadline: Date): Promise<void> {
@@ -267,6 +307,7 @@ export class MatchingService implements OnModuleInit {
       WHERE u.category_id = ${order.category_id} AND u.is_online AND u.verification_status = 'approved' AND u.archived_at IS NULL
         AND ST_DWithin(u.base_point, ${site}, ${radiusKm} * 1000)
         AND (u.allow_beyond_radius OR ST_DWithin(u.base_point, ${site}, u.work_radius_km * 1000))
+        ${order.delivery_method ? sql`AND u.delivery_method = ${order.delivery_method}` : sql``}
         AND NOT EXISTS (SELECT 1 FROM order_excluded_orgs x WHERE x.order_id = ${order.id} AND x.org_id = u.org_id)
         AND NOT EXISTS (SELECT 1 FROM order_offers f WHERE f.order_id = ${order.id} AND f.org_id = u.org_id AND f.search_round = ${order.search_round})
         ${sql.join([...requirements, ...noOverlap].map((c) => sql` AND ${c}`), sql``)}
