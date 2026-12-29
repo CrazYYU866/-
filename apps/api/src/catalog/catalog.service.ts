@@ -36,6 +36,11 @@ export interface CategoryNode {
   visibleToPartners: boolean;
   archived: boolean;
   sort: number;
+  /** Решение 10 (Т-8): способ доставки по умолчанию, минимумы однодневного заказа, часы подачи. */
+  defaultDeliveryMethod: 'self' | 'transported';
+  minHoursSelf: number;
+  minHoursTransported: number;
+  deliveryHours: number;
   isLeaf: boolean;
   attributes: AttributeView[];
   /** Текущая цена аренды за час в выбранном регионе (если запрошен регион). */
@@ -82,6 +87,8 @@ export class CatalogService {
         id: c.id, parentId: c.parentId, slug: c.slug, name: c.name, description: c.description,
         imageFileId: c.imageFileId, yearRequired: c.yearRequired, visibleToCustomers: c.visibleToCustomers,
         visibleToPartners: c.visibleToPartners, archived: c.archivedAt !== null, sort: c.sort,
+        defaultDeliveryMethod: c.defaultDeliveryMethod, minHoursSelf: c.minHoursSelf, minHoursTransported: c.minHoursTransported,
+        deliveryHours: c.deliveryHours,
         isLeaf: !hasAnyChildren, attributes: allAttrs, children,
       };
       if (prices) node.hourPriceKopecks = price;

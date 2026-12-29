@@ -4,6 +4,7 @@ import { ERROR_CODES } from '@kovsh/contracts';
 import { z } from 'zod';
 import { AppException } from '../common/app-exception';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { SettingsService } from '../settings/settings.service';
 import { CatalogService } from './catalog.service';
 
 const TreeQuery = z.object({
@@ -16,7 +17,26 @@ const PointQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.co
 @ApiTags('catalog')
 @Controller('catalog')
 export class CatalogController {
-  constructor(private readonly catalog: CatalogService) {}
+  constructor(
+    private readonly catalog: CatalogService,
+    private readonly settings: SettingsService,
+  ) {}
+
+  /** Правила заказа вида техники (решение 10, Т-3, Т-5, Т-8, Т-11): минимумы, часы подачи, лимит смены. */
+  @Get('categories/:id/rules')
+  async rules(@Param('id', ParseUUIDPipe) id: string) {
+    const c = await this.catalog.getCategory(id);
+    return {
+      defaultDeliveryMethod: c.defaultDeliveryMethod,
+      minHoursSelf: c.minHoursSelf,
+      minHoursTransported: c.minHoursTransported,
+      /** Наименьший минимум однодневного заказа среди способов доставки — подсказка в форме. */
+      minSingleDayHours: Math.min(c.minHoursSelf, c.minHoursTransported),
+      deliveryHours: c.deliveryHours,
+      minMultidayDayHours: await this.settings.get('min_multiday_day_hours'),
+      maxShiftHours: await this.settings.get('max_shift_hours'),
+    };
+  }
 
   @Get('categories')
   @ApiQuery({ name: 'audience', enum: ['customer', 'partner'], required: false })

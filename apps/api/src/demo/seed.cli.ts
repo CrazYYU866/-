@@ -134,13 +134,15 @@ async function main(): Promise<void> {
     }
     return { orgId: org, owner: { userId: ownerId, memberId: om }, staff, units: {} };
   }
-  async function unit(c: Company, slug: string, brand: string, model: string, reg: string, attrs: Record<string, unknown>, lat: number, lng: number, address: string, status = 'approved') {
+  /** Способ доставки не указан — способ вида техники по умолчанию (решение 10, Т-2). */
+  async function unit(c: Company, slug: string, brand: string, model: string, reg: string | null, attrs: Record<string, unknown>, lat: number, lng: number, address: string, status = 'approved', key: string = slug) {
     const id = (await q<{ id: string }>(sql`
-      INSERT INTO equipment_units (org_id, category_id, brand, model, year, reg_number, attributes, base_point, base_address, work_radius_km, allow_beyond_radius, is_online, verification_status, verified_at, created_by)
+      INSERT INTO equipment_units (org_id, category_id, brand, model, year, reg_number, attributes, base_point, base_address, work_radius_km, allow_beyond_radius, is_online, verification_status, verified_at, created_by, delivery_method)
       VALUES (${c.orgId}, ${await cat(slug)}, ${brand}, ${model}, 2021, ${reg}, ${JSON.stringify(attrs)}::jsonb, ST_SetSRID(ST_MakePoint(${lng}, ${lat}), 4326)::geography,
-        ${address}, 60, true, ${status === 'approved'}, ${status}, ${status === 'approved' ? sql`now()` : null}, ${c.owner.userId}) RETURNING id`))[0]?.id as string;
+        ${address}, 60, true, ${status === 'approved'}, ${status}, ${status === 'approved' ? sql`now()` : null}, ${c.owner.userId},
+        (SELECT default_delivery_method FROM equipment_categories WHERE slug = ${slug})) RETURNING id`))[0]?.id as string;
     await db.execute(sql`INSERT INTO equipment_unit_status_history (unit_id, to_status) VALUES (${id}, ${status})`);
-    c.units[slug] = id;
+    c.units[key] = id;
     return id;
   }
   const doc = async (ownerType: string, ownerId: string, code: string, userId: string, status = 'approved') => {
@@ -150,10 +152,17 @@ async function main(): Promise<void> {
   };
 
   const stp = await company({ name: 'ООО «СтройТехПарк»', legalForm: 'llc', inn: '7707083893', ogrn: '1027700132195', owner: ['+79000000101', 'Сергей Владельцев'],
-    staff: [['+79000000102', 'Дарья Диспетчерова', 'dispatcher'], ['+79000000103', 'Алексей Машинистов', 'operator'], ['+79000000104', 'Виктор Ковшов', 'operator']] });
+    staff: [['+79000000102', 'Дарья Диспетчерова', 'dispatcher'], ['+79000000103', 'Алексей Машинистов', 'operator'], ['+79000000104', 'Виктор Ковшов', 'operator'],
+      // Решение 10 (Т-9): ещё два ДЕМО-машиниста — для нескольких смен в один день (21 ч = 10 + 10 + 1) и продления вторым машинистом.
+      ['+79000000105', 'ДЕМО Машинист Третий', 'operator'], ['+79000000106', 'ДЕМО Машинист Четвёртый', 'operator']] });
   await unit(stp, 'mini_excavator', 'JCB', '8030 ZTS', 'А123ВС777', { operating_weight: 3.2, digging_depth: 3.5, undercarriage: 'Гусеничная', has_hydraulic_hammer: false }, 55.66, 37.62, 'Москва, Варшавское ш., 120');
   await unit(stp, 'backhoe_loader', 'CAT', '428F2', 'В456ЕК777', { operating_weight: 8.4, digging_depth: 4.3, undercarriage: 'Колёсная', has_hydraulic_hammer: true }, 55.67, 37.60, 'Москва, Варшавское ш., 120');
   await unit(stp, 'dump_truck_10_20', 'КАМАЗ', '65115', 'Е789КХ799', { load_capacity: 15, body_volume: 12, axles: 3 }, 55.66, 37.63, 'Москва, Варшавское ш., 120');
+  // Решение 10 (Т-9, docs/TARIFFS.md «Демо-единицы»): только для проверки тарифной логики, перевозятся тралом, 8 + 1.
+  await unit(stp, 'crawler_excavator', 'ДЕМО', 'ДЕМО Гусеничный экскаватор 20 т', null,
+    { operating_weight: 20, undercarriage: 'Гусеничная', bucket_volume: 1, digging_depth: 6.5 }, 55.65, 37.61, 'Москва, Варшавское ш., 120');
+  await unit(stp, 'mini_loader', 'ДЕМО', 'ДЕМО Мини-погрузчик', null,
+    { load_capacity: 0.9, operating_weight: 2.8, bucket_volume: 0.5 }, 55.65, 37.62, 'Москва, Варшавское ш., 120');
 
   const petrov = await company({ name: 'ИП Петров Андрей Викторович', legalForm: 'ip', inn: '500100732259', ogrn: '304500116000157', owner: ['+79000000201', 'Андрей Петров'], ownerOperates: true });
   await unit(petrov, 'crane_upto_25', 'Галичанин', 'КС-55713', 'О321РТ750', { load_capacity: 25, max_lift_height: 28, boom_length: 28 }, 55.89, 37.43, 'МО, Химки, ул. Заводская, 3');
@@ -260,7 +269,7 @@ async function main(): Promise<void> {
  Приложения (вход по SMS; в тестовом режиме код пишется в лог сервера)
    +7 900 000-01-01  владелец ООО «СтройТехПарк»
    +7 900 000-01-02  диспетчер ООО «СтройТехПарк»
-   +7 900 000-01-03  машинист ООО «СтройТехПарк»
+   +7 900 000-01-03…-01-06  машинисты ООО «СтройТехПарк» (-05 и -06 — ДЕМО, решение 10)
    +7 900 000-02-01  ИП Петров (сам машинист)
    +7 900 000-03-01  владелец ООО «Подъём»;  +7 900 000-03-02 — машинист
    +7 900 000-04-01  независимый диспетчер

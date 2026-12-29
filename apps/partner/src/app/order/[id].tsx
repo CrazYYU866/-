@@ -51,6 +51,8 @@ export default function PartnerOrderScreen() {
 
       {o.status === 'awaiting_prepayment' ? <Notice tone="info">Ждём оплату заказчика. После оплаты назначьте машиниста.</Notice> : null}
 
+      {can(current).dispatch ? <SecondOperator orderId={o.id} onDone={refresh} /> : null}
+
       <Section title="Смены и машинисты">
         {o.shifts.map((s) => <ShiftCard key={s.id} order={o} shift={s} onDone={refresh} />)}
       </Section>
@@ -231,6 +233,42 @@ function ManagerCard({ order: o, canTransfer, onDone }: { order: PartnerOrder; c
           <Button small kind="ghost" title="Отмена" onPress={() => setOpen(false)} />
         </View>
       ) : null}
+    </Card>
+  );
+}
+
+interface Ext { id: string; status: string; hours: number; firstHours: number; secondHours: number; assignDeadlineAt: string | null }
+
+/**
+ * Продление сверх 10 ч (решение 10, Т-6): остаток выполняет второй машинист. Назначить его нужно до истечения срока
+ * (общий механизм Л-2, 10 минут) — иначе заказчику предложат только доступные часы первого машиниста.
+ */
+function SecondOperator({ orderId, onDone }: { orderId: string; onDone: () => void }) {
+  const exts = useQuery({ queryKey: ['order', orderId, 'ext'], refetchInterval: 15_000, queryFn: () => api<Ext[]>(`/partner/orders/${orderId}/extensions`) });
+  const ext = exts.data?.find((e) => e.status === 'awaiting_operator');
+  const ops = useQuery({
+    queryKey: ['order', orderId, 'ext-ops', ext?.id], enabled: Boolean(ext),
+    queryFn: () => api<{ operators: { memberId: string; fullName: string | null; free: boolean }[] }>(`/partner/orders/${orderId}/extensions/${ext!.id}/available-operators`),
+  });
+  const [pick, setPick] = useState('');
+  const done = () => { exts.refetch(); onDone(); };
+  const assign = useMutation({ mutationFn: () => post(`/partner/orders/${orderId}/extensions/${ext!.id}/assign-operator`, { memberId: pick }), onSuccess: done });
+  const none = useMutation({ mutationFn: () => post(`/partner/orders/${orderId}/extensions/${ext!.id}/no-operator`), onSuccess: done });
+  if (!ext) return null;
+  const free = ops.data?.operators.filter((m) => m.free) ?? [];
+  return (
+    <Card accent>
+      <T v="h3">Нужен второй машинист</T>
+      <T muted>
+        Заказчик продлевает работу на {ext.hours} {hoursWord(ext.hours)}. Текущий машинист может работать ещё {ext.firstHours} {hoursWord(ext.firstHours)} (до 10 ч в смене),
+        остаток {ext.secondHours} {hoursWord(ext.secondHours)} — второй машинист на той же технике сразу после первого.
+      </T>
+      {ext.assignDeadlineAt ? <T v="small" muted>Назначьте до {time(ext.assignDeadlineAt)}. Иначе заказчику предложат только {ext.firstHours} {hoursWord(ext.firstHours)}.</T> : null}
+      {ops.data && !free.length ? <Notice tone="warning">Свободных проверенных машинистов на этот день нет.</Notice> : null}
+      {free.length ? <Choice value={pick} onChange={setPick} options={free.map((m) => ({ value: m.memberId, label: m.fullName ?? 'Без имени', hint: 'Свободен в этот день' }))} /> : null}
+      {assign.error ? <Notice tone="danger">{(assign.error as Error).message}</Notice> : null}
+      <Button small title="Назначить второго машиниста" disabled={!pick} loading={assign.isPending} onPress={() => assign.mutate()} />
+      <Button small kind="ghost" title="Свободного машиниста нет" loading={none.isPending} onPress={() => none.mutate()} />
     </Card>
   );
 }

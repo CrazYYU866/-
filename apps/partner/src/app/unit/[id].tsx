@@ -34,6 +34,7 @@ export default function UnitScreen() {
         <Pill label={st.label} tone={st.tone} />
         <T v="h2">{u.brand} {u.model}</T>
         <T muted>{u.categoryName}{u.year ? `, ${u.year} г.` : ''}{u.regNumber ? ` · ${u.regNumber}` : ''}</T>
+        <T v="small" muted>{u.deliveryMethod === 'self' ? 'Своим ходом' : 'Перевозится тралом или на прицепе'}</T>
       </View>
       <Button kind="secondary" small title="Изменить данные техники" onPress={() => router.push({ pathname: '/unit/edit', params: { id } })} />
       {u.verificationStatus === 'rejected' && u.rejectionReason ? <Notice tone="danger">{`Проверка не пройдена: ${u.rejectionReason}`}</Notice> : null}

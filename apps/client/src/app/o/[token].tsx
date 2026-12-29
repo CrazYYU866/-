@@ -1,4 +1,4 @@
-import { api, Button, Card, Choice, dateShort, dateTime, Divider, ErrorView, Field, hoursWord, Loading, Notice, Pill, post, RouteScheme, Row, rub, Section, space, T, time, useTheme } from '@kovsh/mobile';
+import { api, Button, Card, Choice, dateShort, dateTime, Divider, ErrorView, Field, hoursWord, Loading, Notice, Pill, post, RouteScheme, Row, rub, Section, space, T, time, useTheme, PriceLines } from '@kovsh/mobile';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as WebBrowser from 'expo-web-browser';
 import { Stack, useLocalSearchParams } from 'expo-router';
@@ -7,7 +7,11 @@ import { Platform, RefreshControl, ScrollView, View } from 'react-native';
 import { SHIFT_UI, VISIBLE_UI, whatNow, type OrderView } from '../../lib/orders';
 
 interface PublicView { order: OrderView; payerOptions: ({ kind: 'individual' } | { kind: 'legal'; legalProfileId: string; name: string; inn: string })[] }
-interface Extension { id: string; hours: number; amount_kopecks: string; status: string }
+/** Продление (решение 10, Т-6): сверх 10 ч — второй машинист; без него — только доступная часть (partial). */
+interface Extension {
+  id: string; hours: number; amount_kopecks: string; status: string;
+  requestedHours?: number; firstHours?: number; secondHours?: number; partial?: boolean; note?: string | null;
+}
 
 /**
  * Заявка независимого диспетчера по SMS-ссылке (Н-27, Н-30): заказчик без регистрации видит заказ, выбирает
@@ -86,6 +90,8 @@ export default function PublicOrder() {
       {exts.data?.filter((e) => e.status === 'requested').map((e) => (
         <Card key={e.id} accent>
           <T v="h3">Продлить на {e.hours} {hoursWord(e.hours)} за {rub(Number(e.amount_kopecks))}?</T>
+          {e.partial && e.note ? <T v="small" muted>{e.note}</T> : null}
+          {e.secondHours ? <T v="small" muted>Ещё {e.firstHours} ч — текущий машинист, {e.secondHours} ч — второй машинист на той же технике.</T> : null}
           <Button title="Продлить" onPress={() => decide.mutate({ id: e.id, ok: true })} />
           <Button kind="secondary" title="Не нужно" onPress={() => decide.mutate({ id: e.id, ok: false })} />
         </Card>
@@ -136,8 +142,7 @@ export default function PublicOrder() {
 
       <Section title="Стоимость">
         <Card>
-          <Row label="Аренда" value={rub(o.price.rentKopecks)} />
-          <Row label={`Доставка · ${o.price.deliveryKm} км`} value={rub(o.price.deliveryKopecks)} />
+          <PriceLines p={{ ...o.price, totalHours: o.totalHours }} shifts={o.shifts} />
           <Divider />
           <Row label="Итого" value={rub(o.price.payableKopecks)} strong />
           <Row label="Оплачено" value={rub(o.price.paidKopecks)} />

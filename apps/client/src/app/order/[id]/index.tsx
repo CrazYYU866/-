@@ -3,7 +3,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { Icon } from '@kovsh/mobile';
+import { Icon, PriceLines } from '@kovsh/mobile';
 import { RouteScheme } from '@kovsh/mobile';
 import { Button, Card, Choice, Divider, ErrorView, Field, Loading, Notice, Pill, Row, Section, T } from '@kovsh/mobile';
 import { api, post } from '@kovsh/mobile';
@@ -23,7 +23,11 @@ interface Tracking {
   remainingKm?: number | null;
   message?: string;
 }
-interface Extension { id: string; hours: number; amount_kopecks: string; status: string }
+/** Продление (решение 10, Т-6): сверх 10 ч — второй машинист; без него — только доступная часть (partial). */
+interface Extension {
+  id: string; hours: number; amount_kopecks: string; status: string;
+  requestedHours?: number; firstHours?: number; secondHours?: number; partial?: boolean; note?: string | null;
+}
 interface Rating { id: string; author_side: string; target_user_id: string; stars: number }
 interface Payment { id: string; part: string; amountKopecks: number; status: string; confirmationUrl: string | null }
 
@@ -73,6 +77,11 @@ export default function OrderScreen() {
       ) : null}
 
       {pendingExt.map((e) => <ExtensionCard key={e.id} orderId={o.id} ext={e} onDone={refresh} />)}
+      {exts.data?.filter((e) => e.status === 'awaiting_operator').map((e) => (
+        <Notice key={e.id} tone="info">
+          Машинист просит продлить работу на {e.hours} {hoursWord(e.hours)}. Исполнитель назначает второго машиниста на {e.secondHours} {hoursWord(e.secondHours ?? 0)} — после этого вы сможете подтвердить продление.
+        </Notice>
+      ))}
 
       {tracking.data && tracking.data.mode !== 'none' && tracking.data.mode !== 'finished' ? <TrackingCard tr={tracking.data} /> : null}
 
@@ -116,8 +125,7 @@ export default function OrderScreen() {
 
       <Section title="Стоимость">
         <Card>
-          <Row label="Аренда" value={rub(o.price.rentKopecks)} />
-          <Row label={`Доставка · ${o.price.deliveryKm} км`} value={rub(o.price.deliveryKopecks)} />
+          <PriceLines p={{ ...o.price, totalHours: o.totalHours }} shifts={o.shifts} />
           {o.price.extraHours ? <Row label={`Доп. часы · ${o.price.extraHours}`} value={rub(o.price.extraKopecks)} /> : null}
           {o.price.discountKopecks ? <Row label="Скидка" value={`−${rub(o.price.discountKopecks)}`} /> : null}
           <Divider />
@@ -226,7 +234,13 @@ function ExtensionCard({ orderId, ext, onDone }: { orderId: string; ext: Extensi
   return (
     <Card accent>
       <T v="h3">Продлить работу на {ext.hours} {hoursWord(ext.hours)}?</T>
-      <T muted>Машинист просит дополнительное время. Стоимость: {rub(Number(ext.amount_kopecks))}. Работает тот же машинист на той же технике.</T>
+      {ext.partial && ext.note ? <Notice tone="warning">{ext.note}</Notice> : null}
+      <T muted>
+        Стоимость: {rub(Number(ext.amount_kopecks))}. Подача и доставка повторно не оплачиваются.{' '}
+        {ext.secondHours
+          ? `Текущий машинист продолжит ещё ${ext.firstHours} ${hoursWord(ext.firstHours ?? 0)}, затем ${ext.secondHours} ${hoursWord(ext.secondHours)} отработает второй машинист на той же технике.`
+          : 'Работает тот же машинист на той же технике.'}
+      </T>
       <Button title="Продлить" loading={decide.isPending && decide.variables} onPress={() => decide.mutate(true)} />
       <Button kind="secondary" title="Не нужно" loading={decide.isPending && !decide.variables} onPress={() => decide.mutate(false)} />
       {decide.error ? <Notice tone="danger">{(decide.error as Error).message}</Notice> : null}

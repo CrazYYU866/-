@@ -4,7 +4,9 @@ import { api } from '../api';
 import { Action, Badge, DateTime, ErrorBox, Money, Table, SkeletonRows } from '../components/ui';
 
 interface Attr { id: string; key: string; label: string; type: string; unit: { label: string } | null; required: boolean; filterable: boolean; inherited: boolean; options: string[] | null }
-interface Node { id: string; slug: string; name: string; isLeaf: boolean; archived: boolean; visibleToCustomers: boolean; visibleToPartners: boolean; yearRequired: boolean; attributes: Attr[]; children: Node[] }
+interface Node { id: string; slug: string; name: string; isLeaf: boolean; archived: boolean; visibleToCustomers: boolean; visibleToPartners: boolean; yearRequired: boolean;
+  defaultDeliveryMethod: 'self' | 'transported'; minHoursSelf: number; minHoursTransported: number; deliveryHours: number;
+  attributes: Attr[]; children: Node[] }
 const TYPE: Record<string, string> = { number: 'число', integer: 'целое', boolean: 'да/нет', text: 'текст', enum: 'список', multi_enum: 'несколько из списка' };
 
 export function CatalogPage({ role }: { role: string }) {
@@ -41,6 +43,7 @@ export function CatalogPage({ role }: { role: string }) {
                 </span>}
               </div>
               <p className="muted">Код: {current.slug} · {current.isLeaf ? 'конкретный вид техники' : 'группа'} · год выпуска {current.yearRequired ? 'обязателен' : 'необязателен'}</p>
+              {current.isLeaf && <OrderRules key={current.id} node={current} can={can} />}
               {can && !current.archived && <NewCategory parentId={current.id} />}
               <h2 style={{ marginTop: 16 }}>Характеристики</h2>
               <Table rows={current.attributes} empty="Характеристик нет" cols={[
@@ -55,6 +58,45 @@ export function CatalogPage({ role }: { role: string }) {
         </div>
       </div>
     </>
+  );
+}
+
+/**
+ * Правила заказа вида техники (решение 10, Т-8): способ доставки по умолчанию, минимум однодневного заказа по способу,
+ * часы подачи. Меняются здесь, без программиста; уже рассчитанные и принятые заказы не пересчитываются (Т-12).
+ */
+function OrderRules({ node, can }: { node: Node; can: boolean }) {
+  const qc = useQueryClient();
+  const [f, setF] = useState({ method: node.defaultDeliveryMethod, self: node.minHoursSelf, tr: node.minHoursTransported, dh: node.deliveryHours });
+  const changed = f.method !== node.defaultDeliveryMethod || f.self !== node.minHoursSelf || f.tr !== node.minHoursTransported || f.dh !== node.deliveryHours;
+  const m = useMutation({
+    mutationFn: () => api(`/admin/catalog/categories/${node.id}`, { method: 'PATCH', body: {
+      defaultDeliveryMethod: f.method, minHoursSelf: f.self, minHoursTransported: f.tr, deliveryHours: f.dh,
+    } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['catalog'] }),
+  });
+  const num = (v: number, set: (n: number) => void, min: number) => (
+    <input type="number" min={min} max={24} value={v} disabled={!can} style={{ width: 70 }} onChange={(e) => set(Number(e.target.value))} />
+  );
+  return (
+    <div style={{ marginTop: 12 }}>
+      <h2>Правила заказа</h2>
+      <dl className="kv">
+        <dt>Способ доставки по умолчанию</dt>
+        <dd>
+          <select value={f.method} disabled={!can} onChange={(e) => setF({ ...f, method: e.target.value as 'self' | 'transported' })}>
+            <option value="self">своим ходом</option><option value="transported">перевозится (трал / прицеп)</option>
+          </select>
+          <div className="muted">Подставляется новой единице; фактический способ указывает исполнитель, проверяет модератор.</div>
+        </dd>
+        <dt>Минимум однодневного заказа — своим ходом</dt><dd>{num(f.self, (n) => setF({ ...f, self: n }), 1)} ч</dd>
+        <dt>Минимум однодневного заказа — при перевозке</dt><dd>{num(f.tr, (n) => setF({ ...f, tr: n }), 1)} ч</dd>
+        <dt>Часы подачи (один раз на заказ)</dt><dd>{num(f.dh, (n) => setF({ ...f, dh: n }), 0)} ч</dd>
+      </dl>
+      <p className="muted">Многодневный минимум в день и максимум смены машиниста — в «Настройках платформы». Принятые заказы не пересчитываются.</p>
+      {can && <button className="primary" disabled={!changed || m.isPending} onClick={() => m.mutate()}>Сохранить правила</button>}
+      <ErrorBox error={m.error} />
+    </div>
   );
 }
 

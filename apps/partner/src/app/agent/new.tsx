@@ -1,11 +1,15 @@
-import { AddressPicker, api, Button, Card, Choice, DaysPicker, Divider, Field, hoursWord, normalizePhone, Notice, post, Row, rub, Screen, Section, T, type OrderDay, type Place } from '@kovsh/mobile';
+import { AddressPicker, api, Button, Card, Choice, DaysPicker, Divider, Field, hoursWord, normalizePhone, Notice, post, Row, rub, Screen, Section, T, type OrderDay, type Place, PriceLines } from '@kovsh/mobile';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';
 
 interface Cat { id: string; name: string; isLeaf: boolean; children: Cat[] }
 const leaves = (n: Cat): Cat[] => (n.isLeaf ? [n] : n.children.flatMap(leaves));
-interface Quote { id: string; totalHours: number; rentKopecks: number; deliveryKopecks: number; deliveryKm: number; totalKopecks: number; payableKopecks: number }
+interface Quote {
+  id: string; totalHours: number; rentKopecks: number; deliveryKopecks: number; deliveryKm: number; totalKopecks: number; payableKopecks: number;
+  hourPriceKopecks: number; kmPriceKopecks: number | null; deliveryMethod: 'self' | 'transported'; deliveryHours: number; deliveryHourKopecks: number;
+  shifts: { start: string; end: string; hours: number }[];
+}
 
 /**
  * Заявка за заказчика (Н-27, Н-30): диспетчер рассчитывает заказ и указывает телефон заказчика.
@@ -61,8 +65,7 @@ export default function NewAgentOrder() {
       {quote ? (
         <Card accent>
           <T v="h3">Расчёт для заказчика</T>
-          <Row label={`Аренда · ${quote.totalHours} ${hoursWord(quote.totalHours)}`} value={rub(quote.rentKopecks)} />
-          <Row label={`Доставка · ${quote.deliveryKm} км`} value={rub(quote.deliveryKopecks)} />
+          <PriceLines p={quote} shifts={quote.shifts} />
           <Divider />
           <Row label="Итого для заказчика" value={rub(quote.payableKopecks)} strong />
           <T v="small" muted>Ваше вознаграждение начисляется после завершения заказа.</T>

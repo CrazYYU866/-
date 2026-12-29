@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { AttrInput } from '../../components/AttrInput';
 import type { Attr } from '../../lib/units';
 
-interface Cat { id: string; name: string; isLeaf: boolean; yearRequired: boolean; children: Cat[] }
+interface Cat { id: string; name: string; isLeaf: boolean; yearRequired: boolean; defaultDeliveryMethod: 'self' | 'transported'; children: Cat[] }
 const leaves = (n: Cat): Cat[] => (n.isLeaf ? [n] : n.children.flatMap(leaves));
 
 /** Новая техника: вид из каталога, марка/модель, характеристики, стоянка и радиус работы. Затем документы и проверка. */
@@ -20,6 +20,7 @@ export default function NewUnit() {
   const [base, setBase] = useState<Place | null>(null);
   const [radius, setRadius] = useState(50);
   const [beyond, setBeyond] = useState<'no' | 'yes'>('no');
+  const [method, setMethod] = useState<'self' | 'transported' | ''>('');
   const groupNode = tree.data?.find((g) => g.id === group);
   const category = groupNode ? leaves(groupNode).find((c) => c.id === cat) : undefined;
   const missing = (attrs.data ?? []).filter((a) => a.required && (values[a.key] === undefined || values[a.key] === ''));
@@ -28,6 +29,7 @@ export default function NewUnit() {
     mutationFn: () => post<{ id: string }>('/partner/equipment', {
       categoryId: cat, brand: f.brand.trim(), model: f.model.trim(), year: f.year ? Number(f.year) : null, regNumber: f.regNumber.trim() || null,
       attributes: values, base: { lat: base!.lat, lng: base!.lng, address: base!.address }, workRadiusKm: radius, allowBeyondRadius: beyond === 'yes',
+      ...(method ? { deliveryMethod: method } : {}),
     }),
     onSuccess: (u) => { qc.invalidateQueries({ queryKey: ['units'] }); router.replace({ pathname: '/unit/[id]', params: { id: u.id } }); },
   });
@@ -56,6 +58,13 @@ export default function NewUnit() {
               <T v="small" muted>* — обязательные. Заказчики подбирают технику по характеристикам.</T>
             </Section>
           ) : null}
+          <Section title="Как техника добирается до объекта">
+            <Choice value={method || category?.defaultDeliveryMethod || 'self'} onChange={(v) => setMethod(v as 'self' | 'transported')} options={[
+          { value: 'self', label: 'Своим ходом', hint: 'Едет на объект сама. Доставка не оплачивается отдельно, в цене — 1 ч подачи' },
+          { value: 'transported', label: 'Перевозится тралом или на прицепе', hint: 'К цене добавляется доставка тралом по км; минимальный заказ обычно 8 ч' },
+        ]} />
+            <T v="small" muted>По умолчанию — как обычно для этого вида техники. Укажите фактический способ: модератор проверит, может ли машина законно ехать своим ходом.</T>
+          </Section>
           <Section title="Где стоит техника">
             <AddressPicker value={base} onChange={setBase} />
             <T v="label" muted>Радиус работы</T>

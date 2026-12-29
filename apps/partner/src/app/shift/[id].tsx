@@ -162,12 +162,19 @@ function ContactRow({ orderId }: { orderId: string }) {
 function Extension({ orderId }: { orderId: string }) {
   const [hours, setHours] = useState(1);
   const [open, setOpen] = useState(false);
-  const req = useMutation({ mutationFn: () => post(`/partner/operator/orders/${orderId}/extensions`, { hours }), onSuccess: () => setOpen(false) });
-  if (!open) return <Button kind="ghost" title={req.isSuccess ? 'Запрос на продление отправлен заказчику' : 'Нужно больше времени'} disabled={req.isSuccess} onPress={() => setOpen(true)} />;
+  const req = useMutation({
+    mutationFn: () => post<{ status: string; firstHours: number; secondHours: number }>(`/partner/operator/orders/${orderId}/extensions`, { hours }),
+    onSuccess: () => setOpen(false),
+  });
+  // Решение 10 (Т-6): сверх 10 ч в смене остаток выполняет второй машинист — его назначает диспетчер.
+  const sent = req.data?.status === 'awaiting_operator'
+    ? `Запрос отправлен: вы — ещё ${req.data.firstHours} ч, остаток ${req.data.secondHours} ч — второй машинист (назначает диспетчер)`
+    : 'Запрос на продление отправлен заказчику';
+  if (!open) return <Button kind="ghost" title={req.isSuccess ? sent : 'Нужно больше времени'} disabled={req.isSuccess} onPress={() => setOpen(true)} />;
   return (
     <Card>
       <T v="h3">Продлить работу</T>
-      <T muted>Заказчик получит запрос. После подтверждения работа продолжается сразу.</T>
+      <T muted>Заказчик получит запрос. После подтверждения работа продолжается сразу. В одной смене — не больше 10 ч работы; сверх этого продолжит второй машинист.</T>
       <View style={{ alignItems: 'center' }}><Stepper label="Часов" value={hours} min={1} max={12} format={(v) => `${v} ${hoursWord(v)}`} onChange={setHours} /></View>
       {req.error ? <Notice tone="danger">{(req.error as Error).message}</Notice> : null}
       <Button title="Отправить запрос" loading={req.isPending} onPress={() => req.mutate()} />

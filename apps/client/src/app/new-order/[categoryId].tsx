@@ -2,15 +2,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { AddressPicker, api, Button, Card, Choice, DaysPicker, Divider, Field, hoursWord, Notice, post, radius, Row, rub, Screen, Section, space, T, time, useTheme, type OrderDay, type Place } from '@kovsh/mobile';
+import { AddressPicker, api, Button, Card, Choice, DaysPicker, Divider, Field, hoursWord, Notice, post, PriceLines, radius, Row, rub, Screen, Section, space, T, time, useTheme, type OrderDay, type Place } from '@kovsh/mobile';
 
 interface Attr { key: string; label: string; type: string; unit: { label: string } | null; options: string[] | null; filterable: boolean }
 interface Quote {
   id: string; expiresAt: string; urgency: 'urgent' | 'scheduled'; region: { name: string }; totalHours: number;
-  hourPriceKopecks: number; kmPriceKopecks: number; deliveryKm: number; rentKopecks: number; deliveryKopecks: number;
+  hourPriceKopecks: number; kmPriceKopecks: number | null; deliveryKm: number; rentKopecks: number; deliveryKopecks: number;
+  deliveryMethod: 'self' | 'transported'; deliveryHours: number; deliveryHourKopecks: number; minWorkHours: number;
+  shifts: { start: string; end: string; hours: number }[];
   totalKopecks: number; discountKopecks: number; payableKopecks: number; prepaymentKopecks: number; legalFirstPaymentKopecks: number;
 }
 interface Org { id: string; name: string; inn: string }
+/** Правила вида техники (решение 10, Т-3): минимумы однодневного и многодневного заказа. */
+interface Rules { minSingleDayHours: number; minHoursSelf: number; minHoursTransported: number; minMultidayDayHours: number; deliveryHours: number }
 type Req = string | boolean | { min: number };
 
 export default function NewOrder() {
@@ -19,6 +23,7 @@ export default function NewOrder() {
   const { categoryId, name } = useLocalSearchParams<{ categoryId: string; name?: string }>();
   const attrs = useQuery({ queryKey: ['attrs', categoryId], queryFn: () => api<Attr[]>(`/catalog/categories/${categoryId}/attributes`) });
   const orgs = useQuery({ queryKey: ['orgs'], queryFn: () => api<Org[]>('/client/organizations') });
+  const rules = useQuery({ queryKey: ['rules', categoryId], queryFn: () => api<Rules>(`/catalog/categories/${categoryId}/rules`) });
 
   const [place, setPlace] = useState<Place | null>(null);
   const [comment, setComment] = useState('');
@@ -51,7 +56,11 @@ export default function NewOrder() {
     },
   });
 
-  const ready = place && days.length > 0;
+  // Подсказка и проверка минимума до расчёта (Т-3, Т-11); окончательно минимум проверяет сервер по подходящей технике.
+  const r = rules.data;
+  const min = r ? (days.length > 1 ? r.minMultidayDayHours : r.minSingleDayHours) : 0;
+  const belowMin = r !== undefined && days.length > 0 && days.some((d) => d.hours < min);
+  const ready = place && days.length > 0 && !belowMin;
   const legal = payer !== 'individual';
 
   return (
@@ -80,6 +89,17 @@ export default function NewOrder() {
 
       <Section title="Когда">
         <DaysPicker days={days} onChange={changed(setDays)} />
+        {r ? (
+          <T v="small" muted>
+            Минимум: {r.minHoursSelf === r.minHoursTransported ? `${r.minHoursSelf} ч` : `${r.minSingleDayHours} ч (техника своим ходом), ${r.minHoursTransported} ч (с доставкой тралом)`}
+            {' '}+ {r.deliveryHours} ч подачи. В многодневном заказе — от {r.minMultidayDayHours} ч в каждый день.
+          </T>
+        ) : null}
+        {belowMin ? (
+          <Notice tone="warning">
+            {days.length > 1 ? `В многодневном заказе каждый день — не меньше ${min} ч` : `Минимальная продолжительность аренды этой техники — ${min} ч`}
+          </Notice>
+        ) : null}
       </Section>
 
       {filters.length ? (
@@ -120,8 +140,7 @@ export default function NewOrder() {
       {quote ? (
         <Card accent>
           <T v="h3">Стоимость</T>
-          <Row label={`Аренда · ${quote.totalHours} ${hoursWord(quote.totalHours)} × ${rub(quote.hourPriceKopecks)}`} value={rub(quote.rentKopecks)} />
-          <Row label={`Доставка · ${quote.deliveryKm} км`} value={rub(quote.deliveryKopecks)} />
+          <PriceLines p={quote} shifts={quote.shifts} />
           {quote.discountKopecks > 0 ? <Row label="Скидка по промокоду" value={`−${rub(quote.discountKopecks)}`} /> : null}
           <Divider />
           <Row label="Итого" value={rub(quote.payableKopecks)} strong />

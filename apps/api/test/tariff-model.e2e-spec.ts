@@ -316,19 +316,15 @@ describe('Решение 10: тарифная модель', () => {
     it('новая единица получает способ вида; смена способа у проверенной — снятие с линии, повторная проверка, запись в истории', async () => {
       const c = await company(1);
       const created = await t.http().post('/api/v1/partner/equipment').set(inOrg(c.owner, c.orgId)).send({
-        categoryId: cats['mini_loader'], brand: 'Bobcat', model: 'S70', year: 2021, attributes: {},
+        categoryId: cats['mini_loader'], brand: 'Bobcat', model: 'S70', year: 2021, attributes: { load_capacity: 0.9 },
         base: { ...atRoute(10), address: 'Москва, база 1' }, workRadiusKm: 100,
-      });
-      if (created.status !== 201) {
-        // У мини-погрузчика есть обязательные характеристики — берём экскаватор-погрузчик.
-        const alt = await t.http().post('/api/v1/partner/equipment').set(inOrg(c.owner, c.orgId)).send({
-          categoryId: cats['backhoe_loader'], brand: 'JCB', model: '3CX', year: 2021, attributes: { operating_weight: 8 },
-          base: { ...atRoute(10), address: 'Москва, база 1' }, workRadiusKm: 100,
-        }).expect(201);
-        expect(alt.body.deliveryMethod).toBe('self');
-      } else {
-        expect(created.body.deliveryMethod).toBe('transported');
-      }
+      }).expect(201);
+      expect(created.body.deliveryMethod).toBe('transported');
+      const selfDefault = await t.http().post('/api/v1/partner/equipment').set(inOrg(c.owner, c.orgId)).send({
+        categoryId: cats['backhoe_loader'], brand: 'JCB', model: '3CX', year: 2021, attributes: { operating_weight: 8 },
+        base: { ...atRoute(10), address: 'Москва, база 1' }, workRadiusKm: 100,
+      }).expect(201);
+      expect(selfDefault.body.deliveryMethod).toBe('self');
       const explicit = await t.http().post('/api/v1/partner/equipment').set(inOrg(c.owner, c.orgId)).send({
         categoryId: cats['mini_excavator'], brand: 'JCB', model: '8030', year: 2021, attributes: { operating_weight: 3 },
         base: { ...atRoute(10), address: 'Москва, база 1' }, workRadiusKm: 100, deliveryMethod: 'self',

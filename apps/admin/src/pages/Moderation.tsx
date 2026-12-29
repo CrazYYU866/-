@@ -34,6 +34,7 @@ export function DocumentsPage() {
 
 interface Unit {
   id: string; categoryName: string; brand: string; model: string; year: number | null; regNumber: string | null; verificationStatus: string;
+  deliveryMethod: 'self' | 'transported';
   isOnline: boolean; workRadiusKm: number; allowBeyondRadius: boolean; base: { address: string; lat: number; lng: number }; attributes: Record<string, unknown>;
   photos: { fileId: string }[]; documents?: { code: string; title: string; required: boolean; status: string }[]; rejectionReason: string | null;
   schedule: { weekday: number; start: string; end: string }[];
@@ -51,6 +52,7 @@ export function EquipmentPage() {
         <Table rows={q.data} onRow={(u) => nav(`/equipment/${u.id}`)} empty="Нет техники" cols={[
           { h: 'Техника', c: (u) => <><b>{u.brand} {u.model}</b><div className="muted">{u.categoryName}</div></> },
           { h: 'Госномер', c: (u) => u.regNumber ?? '—' },
+          { h: 'Доставка', c: (u) => (u.deliveryMethod === 'self' ? 'своим ходом' : 'перевозится') },
           { h: 'База', c: (u) => <>{u.base.address}<div className="muted">радиус {u.workRadiusKm} км{u.allowBeyondRadius ? ', выезжает дальше' : ''}</div></> },
           { h: 'Статус', c: (u) => <><Status s={u.verificationStatus} /> {u.isOnline && <Badge tone="success">На линии</Badge>}</> },
         ]} />
@@ -82,6 +84,7 @@ export function EquipmentCardPage() {
         <div className="card"><h2>Карточка</h2>
           <dl className="kv">
             <dt>Вид</dt><dd>{u.categoryName}</dd><dt>Год</dt><dd>{u.year ?? '—'}</dd><dt>Госномер</dt><dd>{u.regNumber ?? '—'}</dd>
+            <dt>Способ доставки</dt><dd>{u.deliveryMethod === 'self' ? 'своим ходом' : 'перевозится тралом / на прицепе'}<div className="muted">Проверьте, может ли машина законно ехать своим ходом: допуск к дорогам общего пользования, регистрация, габариты (Т-2).</div></dd>
             <dt>База</dt><dd>{u.base.address}</dd><dt>Рабочий радиус</dt><dd>{u.workRadiusKm} км{u.allowBeyondRadius ? ' · выезжает дальше' : ''}</dd>
             {Object.entries(u.attributes).map(([k, v]) => <><dt key={k}>{k}</dt><dd key={`${k}v`}>{String(v)}</dd></>)}
           </dl>

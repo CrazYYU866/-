@@ -1,4 +1,4 @@
-import { api, Button, Card, dateShort, hoursWord, Notice, Pill, post, rub, space, T, time, useTheme } from '@kovsh/mobile';
+import { api, Button, Card, dateShort, hoursWord, Notice, Pill, post, rub, shiftsNote, space, T, time, useTheme } from '@kovsh/mobile';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -9,6 +9,7 @@ export interface Offer {
   offerId: string; orderId: string; number: number; expiresAt: string; serverTime: string; distanceKm: number;
   unit: { id: string; brand: string; model: string; regNumber: string | null };
   category: string; siteAddress: string; siteComment: string | null; firstStartAt: string; totalHours: number; urgency: 'urgent' | 'scheduled';
+  deliveryMethod: 'self' | 'transported' | null; deliveryHours: number;
   shifts: { start: string; end: string; hours: number }[];
   estimate: { amountKopecks: number; deliveryKm: number };
 }
@@ -83,7 +84,12 @@ function OfferCard({ offer: o, skew }: { offer: Offer; skew: number }) {
       <View style={[s.amount, { backgroundColor: t.surfaceAlt }]}>
         <T v="small" muted>Вы получите (после комиссии)</T>
         <T v="h2">≈ {rub(o.estimate.amountKopecks)}</T>
-        <T v="small" muted>{o.totalHours} {hoursWord(o.totalHours)} работы, доставка учтена</T>
+        <T v="small" muted>
+          {o.totalHours} {hoursWord(o.totalHours)} работы
+          {o.deliveryHours ? ` + ${o.deliveryHours} ${hoursWord(o.deliveryHours)} подачи` : ''}
+          {o.deliveryMethod === 'self' ? ' · своим ходом, доставка не оплачивается' : o.deliveryMethod === 'transported' ? ' · доставка тралом учтена' : ', доставка учтена'}
+        </T>
+        {shiftsNote(o.shifts) ? <T v="small" muted>{shiftsNote(o.shifts)}</T> : null}
       </View>
       {accept.error ? <Notice tone="danger">{(accept.error as Error).message}</Notice> : null}
       <Button title={expired ? 'Время вышло' : 'Принять заказ'} disabled={expired} loading={accept.isPending} onPress={() => accept.mutate()} />

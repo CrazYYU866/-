@@ -47,7 +47,7 @@ interface Detail {
   partner: { name: string } | null; equipment: { brand: string; model: string; regNumber: string | null } | null;
   shifts: { seq: number; start: string; end: string; hours: number; status: string; operator: { fullName: string | null; rating: number | null } | null }[];
   history: { status: string; reason: string | null; actor: string; at: string; deviceRecordedAt: string | null }[];
-  price: { rentKopecks: number; deliveryKopecks: number; deliveryKm: number; totalKopecks: number; discountKopecks: number; extraKopecks: number; payableKopecks: number; paidKopecks: number; refundedKopecks: number; payerKind: string | null };
+  price: { rentKopecks: number; hourPriceKopecks: number; kmPriceKopecks: number | null; deliveryMethod: 'self' | 'transported' | null; deliveryHours: number; deliveryHourKopecks: number; deliveryKopecks: number; deliveryKm: number; totalKopecks: number; discountKopecks: number; extraKopecks: number; payableKopecks: number; paidKopecks: number; refundedKopecks: number; payerKind: string | null };
   partnerPrice: { amountKopecks: number | null; deliveryKm: number | null; final: boolean };
   payments: { part: string; amount_kopecks: string; provider: string; status: string; created_at: string; paid_at: string | null }[];
   offers: { org_name: string; status: string; radius_km: number; distance_km: string; score: string; offered_at: string }[];
@@ -102,8 +102,17 @@ export function OrderPage({ role }: { role: string }) {
         </div>
         <div className="card"><h2>Деньги</h2>
           <dl className="kv">
-            <dt>Аренда</dt><dd><Money k={o.price.rentKopecks} /></dd>
-            <dt>Доставка заказчику</dt><dd><Money k={o.price.deliveryKopecks} /> · {o.price.deliveryKm} км</dd>
+            {o.price.deliveryMethod ? <>
+              {/* Решение 10 (Т-1, Т-11): разбивка работа / подача / доставка — в т. ч. для решений по возвратам. */}
+              <dt>Работа</dt><dd><Money k={o.price.rentKopecks} /> · {o.totalHours} ч × <Money k={o.price.hourPriceKopecks} /></dd>
+              <dt>Подача техники</dt><dd><Money k={o.price.deliveryHourKopecks} /> · {o.price.deliveryHours} ч</dd>
+              <dt>Доставка заказчику</dt><dd>{o.price.deliveryMethod === 'transported'
+                ? <><Money k={o.price.deliveryKopecks} /> · тралом, {o.price.deliveryKm} км × 2 × <Money k={o.price.kmPriceKopecks} /></>
+                : 'своим ходом — не оплачивается отдельно'}</dd>
+            </> : <>
+              <dt>Аренда</dt><dd><Money k={o.price.rentKopecks} /></dd>
+              <dt>Доставка заказчику</dt><dd><Money k={o.price.deliveryKopecks} /> · {o.price.deliveryKm} км</dd>
+            </>}
             <dt>Полная стоимость</dt><dd><b><Money k={o.price.totalKopecks} /></b></dd>
             {o.price.discountKopecks > 0 && <><dt>Скидка</dt><dd>−<Money k={o.price.discountKopecks} /></dd></>}
             {o.price.extraKopecks > 0 && <><dt>Доп. часы</dt><dd><Money k={o.price.extraKopecks} /></dd></>}

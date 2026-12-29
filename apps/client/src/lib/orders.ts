@@ -30,6 +30,12 @@ export interface OrderView {
   history: { status: string; from: string | null; reason: string | null; actor: string; at: string }[];
   price: {
     rentKopecks: number;
+    hourPriceKopecks: number;
+    kmPriceKopecks: number | null;
+    /** Решение 10: способ доставки, зафиксированный в заказе; null — заказ до решения 10. */
+    deliveryMethod: 'self' | 'transported' | null;
+    deliveryHours: number;
+    deliveryHourKopecks: number;
     deliveryKopecks: number;
     deliveryKm: number;
     totalKopecks: number;
