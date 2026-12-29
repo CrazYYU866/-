@@ -233,7 +233,7 @@ function ExtensionCard({ orderId, ext, onDone }: { orderId: string; ext: Extensi
   const decide = useMutation({ mutationFn: (ok: boolean) => post(`/client/orders/${orderId}/extensions/${ext.id}/${ok ? 'approve' : 'reject'}`), onSuccess: onDone });
   return (
     <Card accent>
-      <T v="h3">Продлить работу на {ext.hours} {hoursWord(ext.hours)}?</T>
+      <T v="h3">{ext.partial ? `Доступно продление на ${ext.hours} ${hoursWord(ext.hours)} из ${ext.requestedHours} ${hoursWord(ext.requestedHours ?? 0)}` : `Продлить работу на ${ext.hours} ${hoursWord(ext.hours)}?`}</T>
       {ext.partial && ext.note ? <Notice tone="warning">{ext.note}</Notice> : null}
       <T muted>
         Стоимость: {rub(Number(ext.amount_kopecks))}. Подача и доставка повторно не оплачиваются.{' '}
@@ -241,7 +241,8 @@ function ExtensionCard({ orderId, ext, onDone }: { orderId: string; ext: Extensi
           ? `Текущий машинист продолжит ещё ${ext.firstHours} ${hoursWord(ext.firstHours ?? 0)}, затем ${ext.secondHours} ${hoursWord(ext.secondHours)} отработает второй машинист на той же технике.`
           : 'Работает тот же машинист на той же технике.'}
       </T>
-      <Button title="Продлить" loading={decide.isPending && decide.variables} onPress={() => decide.mutate(true)} />
+      {ext.partial ? <T v="small" muted>Само не включится: продление начнётся, только если вы подтвердите его сейчас, пока идёт смена.</T> : null}
+      <Button title={`Продлить на ${ext.hours} ${hoursWord(ext.hours)}`} loading={decide.isPending && decide.variables} onPress={() => decide.mutate(true)} />
       <Button kind="secondary" title="Не нужно" loading={decide.isPending && !decide.variables} onPress={() => decide.mutate(false)} />
       {decide.error ? <Notice tone="danger">{(decide.error as Error).message}</Notice> : null}
     </Card>

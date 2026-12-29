@@ -22,6 +22,7 @@ import type { OrgContext } from '../organizations/org-context.guard';
 import { PaymentsService } from '../payments/payments.service';
 import { PricingService } from '../pricing/pricing.service';
 import { UsersService } from '../users/users.service';
+import { assertEmptyForDemo, assertNotProduction } from './guard';
 
 /**
  * ДЕМО-ДАННЫЕ для показа (не для production): администраторы, компании, техника, машинисты, заказы в разных статусах.
@@ -44,7 +45,7 @@ const mskDate = (days: number) => new Intl.DateTimeFormat('en-CA', { timeZone: '
 const box = (w: number, s: number, e: number, n: number) => ({ type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] });
 
 async function main(): Promise<void> {
-  if (process.env['NODE_ENV'] === 'production') throw new Error('Демо-данные нельзя загружать в production');
+  assertNotProduction(process.env['NODE_ENV']);
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });
   const db = app.get<Database>(DB);
   const users = app.get(UsersService);
@@ -82,6 +83,9 @@ async function main(): Promise<void> {
     await app.close();
     return;
   }
+
+  // Первичная загрузка — только в пустую базу: демо не смешивается с рабочими данными (Т-9).
+  await assertEmptyForDemo(db);
 
   // ── Администраторы (2FA обязательна — С-9; пароли и ключ — случайные) ────
   const adminAuth = app.get(AdminAuthService);

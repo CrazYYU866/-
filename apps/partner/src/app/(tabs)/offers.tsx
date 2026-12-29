@@ -87,7 +87,7 @@ function OfferCard({ offer: o, skew }: { offer: Offer; skew: number }) {
         <T v="small" muted>
           {o.totalHours} {hoursWord(o.totalHours)} работы
           {o.deliveryHours ? ` + ${o.deliveryHours} ${hoursWord(o.deliveryHours)} подачи` : ''}
-          {o.deliveryMethod === 'self' ? ' · своим ходом, доставка не оплачивается' : o.deliveryMethod === 'transported' ? ' · доставка тралом учтена' : ', доставка учтена'}
+          {o.deliveryMethod === 'self' ? ' · своим ходом, доставка не оплачивается' : o.deliveryMethod === 'transported' ? ` · доставка тралом ${o.estimate.deliveryKm} км × 2 учтена` : ', доставка учтена'}
         </T>
         {shiftsNote(o.shifts) ? <T v="small" muted>{shiftsNote(o.shifts)}</T> : null}
       </View>

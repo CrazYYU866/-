@@ -89,10 +89,11 @@ export default function PublicOrder() {
 
       {exts.data?.filter((e) => e.status === 'requested').map((e) => (
         <Card key={e.id} accent>
-          <T v="h3">Продлить на {e.hours} {hoursWord(e.hours)} за {rub(Number(e.amount_kopecks))}?</T>
+          <T v="h3">{e.partial ? `Доступно продление на ${e.hours} ${hoursWord(e.hours)} из ${e.requestedHours} ${hoursWord(e.requestedHours ?? 0)} за ${rub(Number(e.amount_kopecks))}` : `Продлить на ${e.hours} ${hoursWord(e.hours)} за ${rub(Number(e.amount_kopecks))}?`}</T>
           {e.partial && e.note ? <T v="small" muted>{e.note}</T> : null}
           {e.secondHours ? <T v="small" muted>Ещё {e.firstHours} ч — текущий машинист, {e.secondHours} ч — второй машинист на той же технике.</T> : null}
-          <Button title="Продлить" onPress={() => decide.mutate({ id: e.id, ok: true })} />
+          {e.partial ? <T v="small" muted>Само не включится: продление начнётся, только если вы подтвердите его сейчас, пока идёт смена.</T> : null}
+          <Button title={`Продлить на ${e.hours} ${hoursWord(e.hours)}`} onPress={() => decide.mutate({ id: e.id, ok: true })} />
           <Button kind="secondary" title="Не нужно" onPress={() => decide.mutate({ id: e.id, ok: false })} />
         </Card>
       ))}

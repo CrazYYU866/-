@@ -83,6 +83,8 @@ export class OperatorService {
         let orderTo = order.status;
         if (e.status === 'finished') {
           await tx.execute(sql`UPDATE operator_day_assignments SET status = 'done', ended_at = now() WHERE shift_id = ${shift.id} AND status = 'active'`);
+          // Неподтверждённое продление этой смены закрывается (решение 10, Т-6): после конца смены подтвердить его нельзя.
+          await this.extensions.closeOpenForShift(tx, order, shift.id, { type: 'operator', id: userId });
           // Техника занята весь период заказа (М-2) и освобождается после последней смены.
           if (isLast) {
             await tx.execute(sql`UPDATE unit_bookings SET status = 'released' WHERE order_id = ${orderId} AND status = 'active'`);

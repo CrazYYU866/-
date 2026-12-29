@@ -148,6 +148,8 @@ export class ExtensionService implements OnModuleInit {
         UPDATE order_extensions SET status = 'requested', second_member_id = ${member.id}, second_user_id = ${member.user_id}
         WHERE id = ${ext.id}`);
       await this.core.jobs.cancel(deadlineKey(ext.id), tx);
+      await this.history(tx, order, ext.shift_id, { type: 'partner', id: actorUserId }, 'Назначен второй машинист для продления',
+        { extensionId: ext.id, secondUserId: member.user_id, firstHours: ext.first_hours, secondHours: ext.second_hours });
       await this.core.assignmentLog(tx, {
         orderId, shiftId: null, orgId: org.orgId, unitId: order.equipment_unit_id, operatorUserId: member.user_id, kind: 'operator_assigned', actorId: actorUserId,
       });
@@ -165,7 +167,7 @@ export class ExtensionService implements OnModuleInit {
       this.assertPartner(order, org);
       const ext = await this.load(tx, orderId, extensionId, true);
       if (ext.status !== 'awaiting_operator') throw conflict(ERROR_CODES.ORDER_STATUS_CONFLICT, 'Продление уже не ждёт назначения машиниста');
-      await this.fallbackToAvailable(tx, order, ext, 'no_operator');
+      await this.fallbackToAvailable(tx, order, ext, 'no_operator', { type: 'partner', id: actorUserId });
     });
   }
 
@@ -175,7 +177,7 @@ export class ExtensionService implements OnModuleInit {
       const order = await this.core.lock(tx, orderId);
       const ext = (await tx.execute<ExtensionRow>(sql`SELECT * FROM order_extensions WHERE id = ${extensionId} AND order_id = ${orderId} FOR UPDATE`)).rows[0];
       if (!ext || ext.status !== 'awaiting_operator') return;
-      await this.fallbackToAvailable(tx, order, ext, 'deadline');
+      await this.fallbackToAvailable(tx, order, ext, 'deadline', { type: 'system', id: null });
     });
   }
 
@@ -183,13 +185,15 @@ export class ExtensionService implements OnModuleInit {
    * Полное продление не подтверждается; заказчику предлагается только доступная часть — до 10 ч работы первого машиниста.
    * Предложение не активируется само: заказчик подтверждает его отдельно (решение 10, Т-6 п. 6).
    */
-  private async fallbackToAvailable(tx: Tx, order: OrderRow, ext: ExtensionRow, why: 'deadline' | 'no_operator'): Promise<void> {
+  private async fallbackToAvailable(tx: Tx, order: OrderRow, ext: ExtensionRow, why: 'deadline' | 'no_operator', actor: { type: 'partner' | 'system'; id: string | null }): Promise<void> {
     await this.core.jobs.cancel(deadlineKey(ext.id), tx);
+    const reason = why === 'no_operator' ? 'Исполнитель: свободного второго машиниста нет' : 'Срок назначения второго машиниста истёк';
     const staff = order.partner_org_id ? await this.core.partnerStaff(order.partner_org_id, tx) : [];
     const operators = await this.core.operatorsOf(order.id, tx);
     if (ext.first_hours <= 0) {
       const note = `Продление невозможно: второго машиниста нет, машинист уже отработал максимум смены`;
       await tx.execute(sql`UPDATE order_extensions SET status = 'cancelled', note = ${note}, decided_at = now() WHERE id = ${ext.id}`);
+      await this.history(tx, order, ext.shift_id, actor, reason, { extensionId: ext.id, result: 'cancelled', requestedHours: ext.requested_hours, availableHours: 0, reason: why });
       await this.core.events.emit({ type: 'order.extension_unavailable', orderId: order.id, userIds: [order.customer_id, ...staff, ...operators], payload: { extensionId: ext.id, reason: why, note } }, tx);
       return;
     }
@@ -199,6 +203,8 @@ export class ExtensionService implements OnModuleInit {
       UPDATE order_extensions SET status = 'requested', partial = true, hours = first_hours, second_hours = 0,
         amount_kopecks = ${amount}, note = ${note}
       WHERE id = ${ext.id}`);
+    // Запись в истории заказа; частичное продление не активируется — ждём отдельного подтверждения заказчика.
+    await this.history(tx, order, ext.shift_id, actor, reason, { extensionId: ext.id, result: 'partial_offer', requestedHours: ext.requested_hours, availableHours: ext.first_hours, reason: why });
     await this.core.events.emit({
       type: 'order.extension_partial_offer', orderId: order.id, userIds: [order.customer_id],
       payload: { extensionId: ext.id, availableHours: ext.first_hours, requestedHours: ext.requested_hours, amountKopecks: amount, note },
@@ -235,6 +241,28 @@ export class ExtensionService implements OnModuleInit {
     await tx.execute(sql`UPDATE operator_day_assignments SET shift_id = ${shiftId} WHERE extension_id = ${ext.id} AND status = 'active'`);
     await tx.execute(sql`UPDATE order_extensions SET second_shift_id = ${shiftId} WHERE id = ${ext.id}`);
     return shiftId;
+  }
+
+  /**
+   * Смена завершилась, а продление так и не подтверждено — оно закрывается: подтвердить его уже нельзя,
+   * обязательств (часов, сумм, брони, дня второго машиниста) не возникает.
+   */
+  async closeOpenForShift(tx: Tx, order: OrderRow, shiftId: string, actor: { type: 'operator' | 'system'; id: string | null }): Promise<void> {
+    const res = await tx.execute<ExtensionRow>(sql`
+      UPDATE order_extensions SET status = 'cancelled', decided_at = now(), note = COALESCE(note, 'Смена завершена до подтверждения продления')
+      WHERE order_id = ${order.id} AND shift_id = ${shiftId} AND status IN ('awaiting_operator', 'requested') RETURNING *`);
+    for (const ext of res.rows) {
+      await this.core.jobs.cancel(deadlineKey(ext.id), tx);
+      await this.releaseSecondOperator(tx, ext.id);
+      await this.history(tx, order, shiftId, actor, 'Продление не подтверждено до конца смены', { extensionId: ext.id, result: 'cancelled' });
+      await this.core.events.emit({ type: 'order.extension_unavailable', orderId: order.id, userIds: [order.customer_id], payload: { extensionId: ext.id, reason: 'shift_finished' } }, tx);
+    }
+  }
+
+  private async history(tx: Tx, order: OrderRow, shiftId: string, actor: { type: string; id: string | null }, reason: string, meta: Record<string, unknown>): Promise<void> {
+    await tx.execute(sql`
+      INSERT INTO order_status_history (order_id, shift_id, from_status, to_status, actor_type, actor_id, reason, meta)
+      VALUES (${order.id}, ${shiftId}, ${order.status}, ${order.status}, ${actor.type}, ${actor.id}, ${reason}, ${JSON.stringify(meta)}::jsonb)`);
   }
 
   /** Продление отклонено или отменено — день второго машиниста освобождается. */

@@ -26,7 +26,7 @@ export function PriceLines({ p, shifts }: { p: PriceBreakdown; shifts?: { hours:
     );
   }
   const dh = p.deliveryHours ?? 0;
-  const perDay = shiftsNote(shifts);
+  const perDay = shiftsNote(shifts, p.totalHours);
   return (
     <View>
       <Row label={`Работа · ${p.totalHours} ${hoursWord(p.totalHours)} × ${rub(p.hourPriceKopecks)}`} value={rub(p.rentKopecks)} />
@@ -42,8 +42,9 @@ export function PriceLines({ p, shifts }: { p: PriceBreakdown; shifts?: { hours:
 /**
  * «Работу выполнят 2 машиниста по сменам 10 ч + 2 ч, на цену не влияет» (Т-11).
  * Пояснение — только если день делится на смены разных машинистов (смены идут подряд).
+ * Если смены длиннее заказанных часов (было продление, Т-6) — «на цену не влияет» не пишем: продление оплачивается отдельно.
  */
-export function shiftsNote(shifts?: { hours: number; start?: string; end?: string }[]): string | null {
+export function shiftsNote(shifts?: { hours: number; start?: string; end?: string }[], orderedHours?: number): string | null {
   if (!shifts || shifts.length < 2) return null;
   const groups: { hours: number }[][] = [];
   for (const sh of shifts) {
@@ -57,5 +58,7 @@ export function shiftsNote(shifts?: { hours: number; start?: string; end?: strin
   const n = Math.max(...split.map((g) => g.length));
   const word = n >= 5 ? 'машинистов' : 'машиниста';
   const parts = split.map((g) => g.map((x) => `${x.hours} ч`).join(' + ')).join('; ');
+  const sum = shifts.reduce((a, x) => a + x.hours, 0);
+  if (orderedHours !== undefined && sum !== orderedHours) return `Работу выполнят ${n} ${word} по сменам ${parts} (с учётом продления)`;
   return `Работу выполнят ${n} ${word} по сменам ${parts}, на цену не влияет`;
 }

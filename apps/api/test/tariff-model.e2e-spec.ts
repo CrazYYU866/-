@@ -441,6 +441,83 @@ describe('Решение 10: тарифная модель', () => {
     });
   });
 
+  describe('сохранение условий старых и принятых заказов (Т-12)', () => {
+    beforeEach(async () => {
+      await pool.query('UPDATE equipment_units SET archived_at = now() WHERE archived_at IS NULL');
+    });
+
+    it('заказ до решения 10 (способ не задан): прежние строки цены и прежняя формула доставки исполнителя', async () => {
+      const c = await company(1);
+      await unit(c, 'mini_excavator', 'transported', 20);
+      const { id } = await placeOrder('mini_excavator', [day(8)]);
+      // Так выглядят заказы, созданные до миграции 0014: способ NULL, подачи нет, доставка у всей техники.
+      await pool.query(`UPDATE orders SET delivery_method = NULL, delivery_hours = 0, delivery_hour_kopecks = 0, min_work_hours = NULL,
+        rent_kopecks = 2000000, customer_delivery_kopecks = 400000, total_kopecks = 2400000, prepayment_kopecks = 2400000 WHERE id = $1`, [id]);
+      const before = await orderRow(id);
+      await t.http().post(`/api/v1/partner/offers/${(await pendingOffer(id))?.id}/accept`).set(inOrg(c.owner, c.orgId)).expect(204);
+      const after = await orderRow(id);
+      for (const f of ['total_kopecks', 'rent_kopecks', 'customer_delivery_kopecks', 'customer_delivery_km', 'hour_price_kopecks', 'km_price_kopecks', 'delivery_method', 'delivery_hours']) {
+        expect(after[f]).toEqual(before[f]);
+      }
+      expect(Number(after.partner_delivery_kopecks)).toBe(Math.round(Number(after.partner_delivery_km) * 10 * 2 * 10000 / 10));
+      const view = (await t.http().get(`/api/v1/client/orders/${id}`).set(bearer(client.token)).expect(200)).body;
+      expect(view.price).toMatchObject({ deliveryMethod: null, deliveryHours: 0, deliveryHourKopecks: 0, rentKopecks: 2_000_000, deliveryKopecks: 400_000, totalKopecks: 2_400_000 });
+    });
+
+    it('новые настройки платформы и вида не меняют принятый заказ: смены, минимум, подача, цена', async () => {
+      const c = await company(2);
+      await unit(c, 'crane_upto_25', 'self', 10, {});
+      const { id } = await placeOrder('crane_upto_25', [day(13, 2, '06:00')]);
+      await t.http().post(`/api/v1/partner/offers/${(await pendingOffer(id))?.id}/accept`).set(inOrg(c.owner, c.orgId)).expect(204);
+      const before = await orderRow(id);
+      const shiftsBefore = (await pool.query('SELECT hours, starts_at, ends_at FROM order_shifts WHERE order_id = $1 ORDER BY seq', [id])).rows;
+      expect(shiftsBefore.map((x) => x.hours)).toEqual([10, 3]);
+      await pool.query("INSERT INTO platform_settings (key, value) VALUES ('max_shift_hours', '8'), ('min_multiday_day_hours', '10') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+      await pool.query("UPDATE equipment_categories SET min_hours_self = 6, delivery_hours = 2, default_delivery_method = 'transported' WHERE slug = 'crane_upto_25'");
+      try {
+        const after = await orderRow(id);
+        for (const f of ['total_kopecks', 'rent_kopecks', 'delivery_method', 'delivery_hours', 'delivery_hour_kopecks', 'min_work_hours', 'customer_delivery_kopecks', 'partner_delivery_kopecks', 'hour_price_kopecks']) {
+          expect(after[f]).toEqual(before[f]);
+        }
+        expect((await pool.query('SELECT hours, starts_at, ends_at FROM order_shifts WHERE order_id = $1 ORDER BY seq', [id])).rows).toEqual(shiftsBefore);
+        // А новый расчёт уже идёт по новым настройкам.
+        await unit(c, 'crane_upto_25', 'self', 12, {});
+        const fresh = await quote('crane_upto_25', [day(13, 5, '06:00')]).expect(201);
+        expect(fresh.body.shifts.map((x: { hours: number }) => x.hours)).toEqual([8, 5]);
+        expect(fresh.body.deliveryHours).toBe(2);
+      } finally {
+        await pool.query("DELETE FROM platform_settings WHERE key IN ('max_shift_hours', 'min_multiday_day_hours')");
+        await pool.query("UPDATE equipment_categories SET min_hours_self = 4, delivery_hours = 1, default_delivery_method = 'self' WHERE slug = 'crane_upto_25'");
+      }
+    });
+  });
+
+  describe('правила вида техники из админки (Т-8)', () => {
+    it('суперадмин меняет минимум и подачу — новый расчёт по новым правилам, запись в журнале; модератор не может', async () => {
+      await pool.query('UPDATE equipment_units SET archived_at = now() WHERE archived_at IS NULL');
+      const sa = await t.adminLogin(`rules${seq}@kovsh.test`, 'superadmin');
+      const mod = await t.adminLogin(`rulesm${seq}@kovsh.test`, 'moderator');
+      const c = await company(1);
+      await unit(c, 'backhoe_loader', 'self', 10);
+      const id = cats['backhoe_loader'];
+      await t.http().patch(`/api/v1/admin/catalog/categories/${id}`).set(bearer(mod)).send({ minHoursSelf: 6 }).expect(403);
+      await t.http().patch(`/api/v1/admin/catalog/categories/${id}`).set(bearer(sa)).send({ minHoursSelf: 0 }).expect(400);
+      try {
+        await t.http().patch(`/api/v1/admin/catalog/categories/${id}`).set(bearer(sa)).send({ minHoursSelf: 6, deliveryHours: 2 }).expect(200);
+        const rules = (await t.http().get(`/api/v1/catalog/categories/${id}/rules`).set(bearer(client.token)).expect(200)).body;
+        expect(rules).toMatchObject({ minHoursSelf: 6, deliveryHours: 2, maxShiftHours: 10, minMultidayDayHours: 8 });
+        const low = await quote('backhoe_loader', [day(5)]).expect(422);
+        expect(low.body).toMatchObject({ code: 'BELOW_MIN_HOURS', message: 'Минимальная продолжительность аренды этой техники — 6 ч', details: { minHours: 6 } });
+        const ok = await quote('backhoe_loader', [day(6)]).expect(201);
+        expect(ok.body).toMatchObject({ deliveryHours: 2, deliveryHourKopecks: 600_000, minWorkHours: 6 });
+        const audit = await pool.query("SELECT after FROM admin_audit_log WHERE action = 'catalog.category.update' AND entity_id = $1 ORDER BY created_at DESC LIMIT 1", [id]);
+        expect(audit.rows[0].after).toMatchObject({ minHoursSelf: 6, deliveryHours: 2 });
+      } finally {
+        await pool.query("UPDATE equipment_categories SET min_hours_self = 4, delivery_hours = 1 WHERE id = $1", [id]);
+      }
+    });
+  });
+
   describe('продление вторым машинистом (Т-6)', () => {
     beforeEach(async () => {
       await pool.query('UPDATE equipment_units SET archived_at = now() WHERE archived_at IS NULL');
@@ -535,6 +612,172 @@ describe('Решение 10: тарифная модель', () => {
       await t.http().post(`/api/v1/partner/orders/${id}/extensions/${more.body.id}/no-operator`).set(inOrg(c.owner, c.orgId)).expect(204);
       const last = (await t.http().get(`/api/v1/client/orders/${id}/extensions`).set(bearer(client.token)).expect(200)).body.pop();
       expect(last.status).toBe('cancelled');
+    });
+
+    const assignSecond = (c: Company, id: string, ext: string, memberId: string) =>
+      t.http().post(`/api/v1/partner/orders/${id}/extensions/${ext}/assign-operator`).set(inOrg(c.owner, c.orgId)).send({ memberId });
+    const finishAndComplete = async (c: Company, id: string, ops: Company['operators']) => {
+      for (const op of ops) {
+        const own = (await shifts(id)).filter((x) => x.operator_user_id === op.userId && x.status !== 'finished');
+        if (!own.length) continue;
+        const evs = own[0].status === 'in_progress' ? [ev('finished')] : [ev('en_route'), ev('arrived'), ev('in_progress'), ev('finished')];
+        await t.http().post(`/api/v1/partner/operator/orders/${id}/status-events`).set(inOrg(op.token, c.orgId)).send({ events: evs }).expect(200);
+      }
+      const o = await orderRow(id);
+      if (Number(o.extra_kopecks) > 0) {
+        const pay = await t.http().post(`/api/v1/client/orders/${id}/payments`).set(bearer(client.token)).expect(201);
+        expect(pay.body).toMatchObject({ part: 'extra', amountKopecks: Number(o.extra_kopecks) });
+        await devPay(pay.body.confirmationUrl);
+      }
+      await t.http().post(`/api/v1/client/orders/${id}/confirm-completion`).set(bearer(client.token)).expect(204);
+      return orderRow(id);
+    };
+
+    it('деньги П-15 (10 + 2, два машиниста): комиссия 12% один раз от 39 000 ₽, подача и доставка не повторяются', async () => {
+      const c = await company(2);
+      await unit(c, 'backhoe_loader', 'self', 10);
+      const { id } = await placeOrder('backhoe_loader', [day(8)]);
+      const op = await acceptPayStart(c, id);
+      const ext = await request(op, c, id, 4).expect(201);
+      await assignSecond(c, id, ext.body.id, (c.operators[1] as Company['operators'][number]).memberId).expect(204);
+      await approve(id, ext.body.id).expect(204);
+      const o = await finishAndComplete(c, id, c.operators);
+      expect(o.status).toBe('completed');
+      // Подача и доставка — как при расчёте; продление — только часы × тариф.
+      expect(Number(o.delivery_hour_kopecks)).toBe(300_000);
+      expect(Number(o.customer_delivery_kopecks)).toBe(0);
+      expect(Number(o.partner_delivery_kopecks)).toBe(0);
+      expect(Number(o.total_kopecks)).toBe(2_700_000);
+      expect(Number(o.extra_kopecks)).toBe(1_200_000);
+      expect(o.extra_hours).toBe(4);
+      expect(Number(o.commission_kopecks)).toBe(468_000);
+      expect(Number(o.agent_kopecks)).toBe(0);
+      expect(Number(o.platform_kopecks)).toBe(468_000);
+      expect(Number(o.delivery_subsidy_kopecks)).toBe(0);
+      // Исполнитель — компания; распределение между машинистами платформа не ведёт.
+      expect(Number(o.partner_amount_kopecks)).toBe(3_432_000);
+      const settled = await pool.query("SELECT count(*)::int AS n FROM ledger_transactions WHERE order_id = $1 AND kind = 'order_settled'", [id]).catch(() => null);
+      if (settled) expect(settled.rows[0].n).toBe(1);
+      const s = await shifts(id);
+      expect(s.map((x) => x.hours)).toEqual([10, 2]);
+      expect(s.every((x) => x.status === 'finished')).toBe(true);
+    });
+
+    it('деньги П-15 с независимым диспетчером: 7% диспетчеру и 5% платформе от полной суммы с продлением', async () => {
+      const c = await company(2);
+      await unit(c, 'backhoe_loader', 'self', 10);
+      const agentOwner = await t.login(phone());
+      const agent = (await t.http().post('/api/v1/partner/organizations').set(bearer(agentOwner.token)).send({
+        kind: 'agent', legalForm: 'llc', name: `ООО Диспетчер ${innSeq}`, representativeName: 'Петров П.П.', inn: innLegal(innSeq), ogrn: ogrnLegal(innSeq++),
+        legalAddress: 'Москва, 2', email: 'd@b.ru', contactPhone: '+79160000098',
+      }).expect(201)).body;
+      const { id } = await placeOrder('backhoe_loader', [day(8)]);
+      // Заказ диспетчера (Н-27): для распределения важна только привязка диспетчера к заказу.
+      await pool.query('UPDATE orders SET agent_org_id = $2 WHERE id = $1', [id, agent.id]);
+      const op = await acceptPayStart(c, id);
+      const ext = await request(op, c, id, 4).expect(201);
+      await assignSecond(c, id, ext.body.id, (c.operators[1] as Company['operators'][number]).memberId).expect(204);
+      await approve(id, ext.body.id).expect(204);
+      const o = await finishAndComplete(c, id, c.operators);
+      expect(o.status).toBe('completed');
+      expect(Number(o.commission_kopecks)).toBe(468_000);
+      expect(Number(o.agent_kopecks)).toBe(273_000);
+      expect(Number(o.platform_kopecks)).toBe(195_000);
+      expect(Number(o.partner_amount_kopecks)).toBe(3_432_000);
+    });
+
+    it('срок назначения второго машиниста берётся из настройки assignment_deadline_min (Т-6.5)', async () => {
+      await pool.query("INSERT INTO platform_settings (key, value) VALUES ('assignment_deadline_min', '15') ON CONFLICT (key) DO UPDATE SET value = '15'");
+      try {
+        const c = await company(2);
+        await unit(c, 'backhoe_loader', 'self', 10);
+        const { id } = await placeOrder('backhoe_loader', [day(8)]);
+        const op = await acceptPayStart(c, id);
+        const ext = await request(op, c, id, 4).expect(201);
+        const row = await pool.query("SELECT assign_deadline_at FROM order_extensions WHERE id = $1", [ext.body.id]);
+        const job = await pool.query("SELECT run_at FROM scheduled_jobs WHERE type = 'extension_assign_deadline' AND status = 'pending' AND payload->>'extensionId' = $1", [ext.body.id]);
+        const left = (new Date(job.rows[0].run_at).getTime() - Date.now()) / 60_000;
+        expect(left).toBeGreaterThan(14.5);
+        expect(left).toBeLessThanOrEqual(15);
+        expect(new Date(row.rows[0].assign_deadline_at).getTime()).toBe(new Date(job.rows[0].run_at).getTime());
+      } finally {
+        await pool.query("DELETE FROM platform_settings WHERE key = 'assignment_deadline_min'");
+      }
+    });
+
+    it('назначение второго машиниста на 9-й минуте — полное продление доступно; срок затем ничего не меняет', async () => {
+      const c = await company(2);
+      await unit(c, 'backhoe_loader', 'self', 10);
+      const { id } = await placeOrder('backhoe_loader', [day(8)]);
+      const op = await acceptPayStart(c, id);
+      const ext = await request(op, c, id, 4).expect(201);
+      // Прошло 9 минут: до срока осталась минута.
+      await pool.query("UPDATE order_extensions SET assign_deadline_at = now() + interval '1 minute' WHERE id = $1", [ext.body.id]);
+      await pool.query("UPDATE scheduled_jobs SET run_at = now() + interval '1 minute' WHERE type = 'extension_assign_deadline' AND status = 'pending' AND payload->>'extensionId' = $1", [ext.body.id]);
+      await assignSecond(c, id, ext.body.id, (c.operators[1] as Company['operators'][number]).memberId).expect(204);
+      const job = await pool.query("SELECT status FROM scheduled_jobs WHERE type = 'extension_assign_deadline' AND payload->>'extensionId' = $1", [ext.body.id]);
+      expect(job.rows.map((r) => r.status)).toEqual(['cancelled']);
+      // Даже если задание срока всё же выполнится — продление уже не «ждёт машиниста», ничего не меняется.
+      await app.get(JobsService).schedule('extension_assign_deadline', { orderId: id, extensionId: ext.body.id }, new Date(Date.now() - 1000));
+      await jobs.runDue();
+      const list = (await t.http().get(`/api/v1/client/orders/${id}/extensions`).set(bearer(client.token)).expect(200)).body;
+      expect(list[0]).toMatchObject({ status: 'requested', hours: 4, partial: false, secondOperatorAssigned: true });
+      await approve(id, ext.body.id).expect(204);
+      expect((await shifts(id)).map((x) => x.hours)).toEqual([10, 2]);
+    });
+
+    it('после истечения 10 минут частичное продление не активируется само и не создаёт обязательств; смена закончилась — закрывается', async () => {
+      const c = await company(1);
+      const unitId = await unit(c, 'backhoe_loader', 'self', 10);
+      const { id } = await placeOrder('backhoe_loader', [day(8)]);
+      const op = await acceptPayStart(c, id);
+      const booking0 = (await pool.query("SELECT upper(period) AS e FROM unit_bookings WHERE order_id = $1 AND status = 'active'", [id])).rows[0].e;
+      const payments0 = (await pool.query('SELECT count(*)::int AS n FROM payments WHERE order_id = $1', [id])).rows[0].n;
+      const ext = await request(op, c, id, 4).expect(201);
+      await pool.query("UPDATE scheduled_jobs SET run_at = now() - interval '1 second' WHERE type = 'extension_assign_deadline' AND status = 'pending'");
+      await jobs.runDue();
+      await jobs.runDue();
+      const o = await orderRow(id);
+      expect(Number(o.extra_kopecks)).toBe(0);
+      expect(o.extra_hours).toBe(0);
+      expect((await shifts(id)).map((x) => x.hours)).toEqual([8]);
+      expect(new Date((await pool.query("SELECT upper(period) AS e FROM unit_bookings WHERE order_id = $1 AND status = 'active'", [id])).rows[0].e).getTime()).toBe(new Date(booking0).getTime());
+      expect((await pool.query('SELECT count(*)::int AS n FROM payments WHERE order_id = $1', [id])).rows[0].n).toBe(payments0);
+      expect((await pool.query("SELECT count(*)::int AS n FROM domain_events WHERE order_id = $1 AND type = 'order.payment_due' AND payload->>'reason' = 'extension'", [id])).rows[0].n).toBe(0);
+      expect((await pool.query("SELECT count(*)::int AS n FROM operator_day_assignments WHERE extension_id = $1", [ext.body.id])).rows[0].n).toBe(0);
+      expect((await t.http().post(`/api/v1/client/orders/${id}/payments`).set(bearer(client.token))).status).toBeGreaterThanOrEqual(400);
+      // Событие зафиксировано в истории заказа.
+      const h = await pool.query("SELECT actor_type, reason, meta FROM order_status_history WHERE order_id = $1 AND meta->>'extensionId' = $2", [id, ext.body.id]);
+      expect(h.rows[0]).toMatchObject({ actor_type: 'system', reason: 'Срок назначения второго машиниста истёк', meta: { result: 'partial_offer', availableHours: 2, requestedHours: 4 } });
+      // Машинист завершил смену, заказчик так и не подтвердил: продление закрыто, подтвердить нельзя, долгов нет.
+      await t.http().post(`/api/v1/partner/operator/orders/${id}/status-events`).set(inOrg(op.token, c.orgId)).send({ events: [ev('finished')] }).expect(200);
+      const list = (await t.http().get(`/api/v1/client/orders/${id}/extensions`).set(bearer(client.token)).expect(200)).body;
+      expect(list[0].status).toBe('cancelled');
+      expect((await approve(id, ext.body.id)).status).toBe(404);
+      await t.http().post(`/api/v1/client/orders/${id}/confirm-completion`).set(bearer(client.token)).expect(204);
+      const done = await orderRow(id);
+      expect(done.status).toBe('completed');
+      expect(Number(done.commission_kopecks)).toBe(Math.round(Number(done.total_kopecks) * 0.12));
+      expect((await pool.query('SELECT count(*)::int AS n FROM customer_debts WHERE order_id = $1', [id])).rows[0].n).toBe(0);
+      expect(unitId).toBeTruthy();
+    });
+
+    it('«Свободного машиниста нет» фиксируется в истории; частичное продление ждёт подтверждения заказчика', async () => {
+      const c = await company(1);
+      await unit(c, 'backhoe_loader', 'self', 10);
+      const { id } = await placeOrder('backhoe_loader', [day(8)]);
+      const op = await acceptPayStart(c, id);
+      const ext = await request(op, c, id, 4).expect(201);
+      await t.http().post(`/api/v1/partner/orders/${id}/extensions/${ext.body.id}/no-operator`).set(inOrg(c.owner, c.orgId)).expect(204);
+      const h = await pool.query("SELECT actor_type, actor_id, reason, meta FROM order_status_history WHERE order_id = $1 AND meta->>'extensionId' = $2", [id, ext.body.id]);
+      expect(h.rows[0]).toMatchObject({ actor_type: 'partner', actor_id: c.ownerId, reason: 'Исполнитель: свободного второго машиниста нет', meta: { result: 'partial_offer', availableHours: 2 } });
+      expect(Number((await orderRow(id)).extra_kopecks)).toBe(0);
+      expect((await shifts(id)).map((x) => x.hours)).toEqual([8]);
+      // Задание срока отменено — повторно ничего не произойдёт.
+      expect((await pool.query("SELECT count(*)::int AS n FROM scheduled_jobs WHERE type = 'extension_assign_deadline' AND status = 'pending' AND payload->>'extensionId' = $1", [ext.body.id])).rows[0].n).toBe(0);
+      await approve(id, ext.body.id).expect(204);
+      expect((await shifts(id)).map((x) => x.hours)).toEqual([10]);
+      expect(Number((await orderRow(id)).extra_kopecks)).toBe(600_000);
     });
 
     it('второй машинист занят в этот день другим заказом — назначить нельзя (П-4)', async () => {

@@ -99,6 +99,7 @@ export function OrderPage({ role }: { role: string }) {
             { h: 'Машинист', c: (s) => s.operator ? <>{s.operator.fullName}{s.operator.rating ? ` ★ ${s.operator.rating}` : ''}</> : <span className="muted">не назначен</span> },
             { h: 'Статус', c: (s) => SHIFT[s.status] ?? s.status },
           ]} />
+          {o.price.deliveryMethod && o.shifts.length > 1 && <p className="muted">Смены одного дня идут подряд и выполняются разными машинистами (максимум смены — «Настройки платформы», Т-5); подача и доставка — один раз на заказ.</p>}
         </div>
         <div className="card"><h2>Деньги</h2>
           <dl className="kv">
